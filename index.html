@@ -305,7 +305,7 @@
           <p class="text-xs text-sec mt-0.5">Sıradaki maç geri sayımı ve canlı saha takibi.</p>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button id="btn-open-telegram-modal" class="min-h-[40px] px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-400 font-extrabold text-xs flex items-center gap-1.5 transition active:scale-95" title="Otomatik Telegram Kanalı Bağlantısı">
+          <button id="btn-open-telegram-modal" class="hidden min-h-[40px] px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-400 font-extrabold text-xs flex items-center gap-1.5 transition active:scale-95" title="Otomatik Telegram Kanalı Bağlantısı (Sadece Öğretmen)">
             <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor">
               <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
             </svg>
@@ -945,57 +945,73 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-sec mb-1">Güçlü Yönler</label>
-          <input id="scout-strengths" type="text" placeholder="Ör. Çok hızlı kalkış, mıknatıslı şase" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
+          <input id="scout-strengths" type="text" placeholder="Ör. Çok hızlı başlangıç, güçlü mıknatıs" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
         </div>
         <div>
           <label class="block text-xs font-bold text-sec mb-1">Zayıf Yönler</label>
-          <input id="scout-weaknesses" type="text" placeholder="Ör. Yan sensör kör noktası var" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
+          <input id="scout-weaknesses" type="text" placeholder="Ör. Yan sensörü yok, virajda savruluyor" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-sec mb-1">Strateji & Notlar</label>
-          <textarea id="scout-notes" rows="2" placeholder="Ör. Çapraz çıkış taktiği ile yanından gir." class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></textarea>
+          <label class="block text-xs font-bold text-sec mb-1">Strateji / Notlar</label>
+          <textarea id="scout-notes" rows="2" placeholder="Ör. Yan açılış stratejisiyle başla..." class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></textarea>
         </div>
         <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition">Analizi Kaydet</button>
       </form>
     </div>
   </div>
 
-  <!-- 9B. OTOMATİK TELEGRAM BAĞLANTI MODALI -->
+  <!-- 9B. OTOMATİK TELEGRAM BAĞLANTI MODALI (SADECE ÖĞRETMEN / ADMİN) -->
   <div id="modal-telegram" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="text-base font-black text-main">Otomatik Telegram Kanal Bağlantısı</h3>
-          <p class="text-[11px] text-sec">Yönetici olmadan herkese açık kanaldan her dakika otomatik maç çeker.</p>
+          <span class="inline-flex items-center px-2 py-0.5 rounded bg-[#C11F28] text-white text-[9px] font-black uppercase mb-1">★ Öğretmen / Admin Paneli</span>
+          <h3 class="text-base font-black text-main">Çoklu Kategori Telegram Otomasyonu</h3>
+          <p class="text-[11px] text-sec">Her kategori için ayrı herkese açık Telegram kanalını girin; sistem hepsini tek kodla otomatik çeker.</p>
         </div>
         <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
       </div>
 
       <div class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Telegram Kanal Adı veya Linki (Herkese Açık Kanal)</label>
-          <input id="tg-channel-input" type="text" placeholder="Ör. kosbi_pit_test veya https://t.me/iztechroboleague" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-sky-500" />
+        <div class="space-y-2">
+          <div class="text-xs font-extrabold text-sec">Kategori Bazlı Telegram Kanalları (Boş bırakılanlar atlanır)</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-sec mb-1">Mega Futro Kanalı</label>
+              <input id="tg-ch-mega" data-tg-cat="Mega Futro" type="text" placeholder="Ör. kosbi_pit_test26" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-sec mb-1">Hızlı Çizgi Kanalı</label>
+              <input id="tg-ch-cizgi" data-tg-cat="Hızlı Çizgi" type="text" placeholder="Ör. iztech_cizgi" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-sec mb-1">Arazi Kanalı</label>
+              <input id="tg-ch-arazi" data-tg-cat="Arazi" type="text" placeholder="Ör. iztech_arazi" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-sec mb-1">Sumo Kanalı</label>
+              <input id="tg-ch-sumo" data-tg-cat="Sumo" type="text" placeholder="Ör. iztech_sumo" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-bold text-sec mb-1">Diğer / Genel Kanal</label>
+              <input id="tg-ch-diger" data-tg-cat="Diğer" type="text" placeholder="Ör. iztech_genel (Opsiyonel)" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
+            </div>
+          </div>
         </div>
 
         <div>
           <label class="block text-xs font-bold text-sec mb-1">Otomatik Maç Filtre Kelimeleri (Opsiyonel)</label>
-          <input id="tg-filter-input" type="text" placeholder="Ör. KOSBİ, KOSBI (boş bırakırsan saat içeren her mesajı ekler)" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-sky-500" />
-          <p class="text-[10px] text-mut mt-1">Tüm kanal duyuruları Canlı Telegram Akışına düşer; bu filtre sadece "Maçlar" listesine hangilerinin otomatik ekleneceğini belirler.</p>
+          <input id="tg-filter-input" type="text" placeholder="Ör. KOSBİ, KOSBI (boş bırakırsan saat içeren her mesajı ekler)" class="w-full px-3.5 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
         </div>
 
-        <div class="rounded-xl bg-input border border-main p-3 space-y-1.5 text-[11px] text-sec">
-          <div class="font-extrabold text-main">1 Dakikalık Tek Seferlik Ücretsiz Kurulum (Google Apps Script):</div>
-          <ol class="list-decimal pl-4 space-y-1">
-            <li><strong class="text-main">script.google.com</strong> adresini aç ve <strong class="text-main">Yeni Proje</strong> de.</li>
-            <li>Aşağıdaki butondan kodu kopyalayıp eski kodun yerine yapıştır ve kaydet (<strong class="text-main">Ctrl+S</strong>).</li>
-            <li>Üstten <strong class="text-main">Çalıştır</strong>'a basıp Google hesabınla izin ver.</li>
-            <li>Sol menüdeki <strong class="text-main">Tetikleyiciler (Saat)</strong> → <strong class="text-main">Tetikleyici Ekle</strong> → <strong class="text-main">Dakika zamanlayıcı → Her 1 dakikada bir</strong> seçip kaydet.</li>
-          </ol>
+        <div class="rounded-xl bg-input border border-main p-3 space-y-1 text-[11px] text-sec">
+          <div class="font-extrabold text-main">Google Apps Script Güncelleme:</div>
+          <p>Kanalları yazdıktan sonra aşağıdaki kodu kopyalayıp <strong class="text-main">script.google.com</strong> projenizdeki eski kodun üzerine yapıştırıp <strong class="text-main">Ctrl+S</strong> ile kaydedin.</p>
         </div>
 
         <div class="space-y-1.5">
           <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold text-sec">Otomatik Üretilen Köprü Kodu</span>
+            <span class="text-[11px] font-bold text-sec">Otomatik Üretilen Çoklu Kanal Kodu</span>
             <button id="btn-copy-tg-script" type="button" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-white text-xs font-extrabold transition active:scale-95">
               Kodu Kopyala
             </button>
@@ -1356,6 +1372,17 @@
     });
 
     // --- ROL & PROFİL YÖNETİMİ ---
+    function isTeacherAdmin() {
+      return state.userRole === 'ogretmen' && state.isTeacherVerified;
+    }
+
+    function updateTeacherOnlyUI() {
+      const admin = isTeacherAdmin();
+      const tgBtn = document.getElementById('btn-open-telegram-modal');
+      if (tgBtn) tgBtn.classList.toggle('hidden', !admin);
+      renderTelegramFeed();
+    }
+
     function updateHeaderRole() {
       const roleObj = getRoleObj(state.userRole);
       const btn = document.getElementById('btn-open-role');
@@ -1364,8 +1391,8 @@
 
       const teacherIndicator = document.getElementById('teacher-ann-badge');
       if (teacherIndicator) {
-        teacherIndicator.classList.toggle('hidden', !state.isTeacherVerified);
-        teacherIndicator.classList.toggle('sm:inline-flex', state.isTeacherVerified);
+        teacherIndicator.classList.toggle('hidden', !isTeacherAdmin());
+        teacherIndicator.classList.toggle('sm:inline-flex', isTeacherAdmin());
       }
 
       if (roleObj.special && state.isTeacherVerified) {
@@ -1377,6 +1404,7 @@
         document.getElementById('header-role-icon').className = 'shrink-0 text-crimson';
         document.getElementById('header-role-label').className = 'text-xs font-extrabold text-main truncate';
       }
+      updateTeacherOnlyUI();
     }
 
     let tempSelectedRole = state.userRole;
@@ -1734,107 +1762,141 @@
         .replace(/^https?:\/\/(t\.me|telegram\.me)\/(s\/)?/i, '')
         .replace(/^@/, '')
         .replace(/\/.*$/, '')
-        .trim() || 'KANAL_ADINI_YAZ';
+        .trim();
+    }
+
+    function getSavedTgChannels() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem('kosbi_tg_channels') || '{}');
+        if (Object.keys(parsed).length === 0) {
+          const legacy = localStorage.getItem('kosbi_tg_channel') || '';
+          if (legacy) parsed['Mega Futro'] = legacy;
+        }
+        return parsed;
+      } catch { return {}; }
     }
 
     function buildTelegramAppsScript() {
-      const channel = cleanChannelName(document.getElementById('tg-channel-input').value);
+      const channelsList = [];
+      document.querySelectorAll('.tg-ch-input').forEach(inp => {
+        const ch = cleanChannelName(inp.value);
+        if (ch) channelsList.push({ kategori: inp.dataset.tgCat, kanal: ch });
+      });
+
       const rawFilters = document.getElementById('tg-filter-input').value.trim();
       const filtersArr = rawFilters
         ? rawFilters.split(',').map(s => s.trim()).filter(Boolean)
         : [];
 
-      return `// KOSBİ MTAL - Otomatik Telegram -> Firebase Köprüsü
-// 1) script.google.com -> Yeni Proje -> Bu kodu yapıştırıp kaydedin (Ctrl+S).
-// 2) Çalıştır'a basıp izin verin.
-// 3) Tetikleyiciler (Saat ikonu) -> telegramKontrolEt -> Her 1 dakikada bir.
-// NOT: Yarışma günü sadece TELEGRAM_KANALI satırını değiştirip kaydetmeniz yeterlidir!
+      return `// KOSBİ MTAL - Çoklu Kategori Otomatik Telegram -> Firebase Köprüsü
+// 1) script.google.com -> Projenize yapıştırıp kaydedin (Ctrl+S).
+// 2) Çalıştır'a basıp test edin (Tetikleyici: Her 1 dakikada bir).
 
-const TELEGRAM_KANALI = "${channel}";
-const FILTRE_KELIMELERI = ${JSON.stringify(filtersArr)}; // Boşsa saat içeren her mesajı Maçlar'a ekler
+const TELEGRAM_KANALLARI = ${JSON.stringify(channelsList, null, 2)};
+const FILTRE_KELIMELERI = ${JSON.stringify(filtersArr)};
 const FIREBASE_PROJECT_ID = "${firebaseConfig.projectId}";
 const FIREBASE_API_KEY = "${firebaseConfig.apiKey}";
 
+function temizleTakimAdi(str) {
+  return String(str || "")
+    .replace(/\\b(SAAT|SAHA|DOHYO|P[İI]ST|R[İI]NG|ARENA|HAZIR|OLUN)\\b[\\s\\S]*/i, "")
+    .replace(/\\b([01]?\\d|2[0-3])[:.]([0-5]\\d)\\b[\\s\\S]*/i, "")
+    .replace(/[\\-–—:|]+$/, "")
+    .trim();
+}
+
+function ayiklaTakimlar(metin) {
+  const ilkSatir = String(metin || "").split("\\n")[0].trim();
+  const vsMatch = ilkSatir.match(/^(.+?)\\s+(?:vs\\.?|v\\.?|x)\\s+(.+)$/i);
+  if (vsMatch) {
+    let t1 = temizleTakimAdi(vsMatch[1]);
+    let t2 = temizleTakimAdi(vsMatch[2]);
+    // KOSBİ takımı sağdaysa otomatik sola al
+    if (/kosb[iİı]/i.test(t2) && !/kosb[iİı]/i.test(t1)) {
+      const tmp = t1; t1 = t2; t2 = tmp;
+    }
+    return { robotName: t1 || ilkSatir.slice(0, 40), opponent: t2 };
+  }
+  return { robotName: temizleTakimAdi(ilkSatir) || ilkSatir.slice(0, 40), opponent: "" };
+}
+
 function telegramKontrolEt() {
-  const url = "https://t.me/s/" + TELEGRAM_KANALI;
-  const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText("UTF-8");
   const props = PropertiesService.getScriptProperties();
-  const propKey = "LAST_TG_MSG_ID_" + TELEGRAM_KANALI;
-  let lastId = Number(props.getProperty(propKey) || "0");
 
-  const blocks = html.split("tgme_widget_message_wrap").slice(1);
-  const parsed = [];
+  TELEGRAM_KANALLARI.forEach(item => {
+    const kanal = item.kanal;
+    const kategori = item.kategori || "Diğer";
+    if (!kanal) return;
 
-  blocks.forEach(block => {
-    const idMatch = block.match(/data-post="[^"\\/]+\\/(\\d+)"/);
-    const textMatch = block.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\\s\\S]*?)<\\/div>/);
-    if (!idMatch || !textMatch) return;
-    const msgId = Number(idMatch[1]);
-    const text = textMatch[1]
-      .replace(/<br\\s*\\/?>/gi, "\\n")
-      .replace(/<[^>]+>/g, "")
-      .replace(/&amp;/g, "&")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&nbsp;/g, " ")
-      .trim();
-    if (text) parsed.push({ msgId, text });
-  });
+    const url = "https://t.me/s/" + kanal;
+    const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText("UTF-8");
+    const propKey = "LAST_TG_MSG_ID_" + kanal;
+    let lastId = Number(props.getProperty(propKey) || "0");
 
-  if (parsed.length === 0) return;
-  const targets = lastId === 0 ? parsed.slice(-5) : parsed.filter(m => m.msgId > lastId);
+    const blocks = html.split("tgme_widget_message_wrap").slice(1);
+    const parsed = [];
 
-  targets.forEach(m => {
-    const nowMs = String(Date.now());
-    const docKey = "tg_" + TELEGRAM_KANALI + "_" + m.msgId;
-
-    // 1) Canlı Telegram Akışına Yaz
-    firestoreYaz("telegram_feed", docKey, {
-      text: { stringValue: m.text },
-      channel: { stringValue: TELEGRAM_KANALI },
-      msgId: { integerValue: String(m.msgId) },
-      createdAt: { integerValue: nowMs }
+    blocks.forEach(block => {
+      const idMatch = block.match(/data-post="[^"\\/]+\\/(\\d+)"/);
+      const textMatch = block.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\\s\\S]*?)<\\/div>/);
+      if (!idMatch || !textMatch) return;
+      const msgId = Number(idMatch[1]);
+      const text = textMatch[1]
+        .replace(/<br\\s*\\/?>/gi, "\\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .trim();
+      if (text) parsed.push({ msgId, text });
     });
 
-    // 2) Saat (HH:MM) içeriyorsa ve filtreye uyuyorsa Maçlar'a Otomatik Ekle
-    const timeMatch = m.text.match(/\\b([01]?\\d|2[0-3])[:.]([0-5]\\d)\\b/);
-    const lowerText = m.text.toLowerCase();
-    const filterOk = FILTRE_KELIMELERI.length === 0 || FILTRE_KELIMELERI.some(k => lowerText.includes(k.toLowerCase()));
+    if (parsed.length === 0) return;
+    const targets = lastId === 0 ? parsed.slice(-5) : parsed.filter(m => m.msgId > lastId);
 
-    if (timeMatch && filterOk) {
-      const hh = timeMatch[1].padStart(2, "0");
-      const mm = timeMatch[2];
-      const matchTime = hh + ":" + mm;
+    targets.forEach(m => {
+      const nowMs = String(Date.now());
+      const docKey = "tg_" + kanal + "_" + m.msgId;
 
-      let category = "Diğer";
-      if (/mega|futro/i.test(m.text)) category = "Mega Futro";
-      else if (/çizgi|cizgi|line/i.test(m.text)) category = "Hızlı Çizgi";
-      else if (/arazi|offroad/i.test(m.text)) category = "Arazi";
-      else if (/sumo/i.test(m.text)) category = "Sumo";
-
-      const fieldMatch = m.text.match(/(dohyo|pist|saha|ring|arena)\\s*[:#-]?\\s*[a-z0-9]+/i);
-      const field = fieldMatch ? fieldMatch[0] : "Telegram";
-      const firstLine = m.text.split("\\n")[0].slice(0, 48);
-
-      firestoreYaz("matches", docKey, {
-        category: { stringValue: category },
-        robotName: { stringValue: firstLine },
-        matchTime: { stringValue: matchTime },
-        field: { stringValue: field },
-        opponent: { stringValue: "" },
-        notes: { stringValue: m.text.slice(0, 220) },
-        status: { stringValue: "upcoming" },
-        source: { stringValue: "telegram" },
+      firestoreYaz("telegram_feed", docKey, {
+        text: { stringValue: m.text },
+        channel: { stringValue: kanal },
+        category: { stringValue: kategori },
+        msgId: { integerValue: String(m.msgId) },
         createdAt: { integerValue: nowMs }
       });
-    }
 
-    if (m.msgId > lastId) lastId = m.msgId;
+      const timeMatch = m.text.match(/\\b([01]?\\d|2[0-3])[:.]([0-5]\\d)\\b/);
+      const lowerText = m.text.toLowerCase();
+      const filterOk = FILTRE_KELIMELERI.length === 0 || FILTRE_KELIMELERI.some(k => lowerText.includes(k.toLowerCase()));
+
+      if (timeMatch && filterOk) {
+        const matchTime = timeMatch[1].padStart(2, "0") + ":" + timeMatch[2];
+        const fieldMatch = m.text.match(/(dohyo|pist|saha|ring|arena)\\s*[:#-]?\\s*[a-z0-9]+/i);
+        const field = fieldMatch ? fieldMatch[0].toUpperCase() : "SAHA";
+        const teams = ayiklaTakimlar(m.text);
+
+        firestoreYaz("matches", docKey, {
+          category: { stringValue: kategori },
+          robotName: { stringValue: teams.robotName },
+          matchTime: { stringValue: matchTime },
+          field: { stringValue: field },
+          opponent: { stringValue: teams.opponent },
+          notes: { stringValue: "" },
+          status: { stringValue: "upcoming" },
+          source: { stringValue: "telegram" },
+          createdAt: { integerValue: nowMs }
+        });
+      }
+
+      if (m.msgId > lastId) lastId = m.msgId;
+    });
+
+    props.setProperty(propKey, String(lastId));
   });
-
-  props.setProperty(propKey, String(lastId));
 }
 
 function firestoreYaz(koleksiyon, docId, fields) {
@@ -1850,7 +1912,14 @@ function firestoreYaz(koleksiyon, docId, fields) {
     }
 
     function openTelegramModal() {
-      document.getElementById('tg-channel-input').value = localStorage.getItem('kosbi_tg_channel') || '';
+      if (!isTeacherAdmin()) {
+        showToast('Telegram ayarları sadece Öğretmen yetkisine açıktır!', 'error');
+        return;
+      }
+      const saved = getSavedTgChannels();
+      document.querySelectorAll('.tg-ch-input').forEach(inp => {
+        inp.value = saved[inp.dataset.tgCat] || '';
+      });
       document.getElementById('tg-filter-input').value = localStorage.getItem('kosbi_tg_filter') ?? 'KOSBİ, KOSBI';
       document.getElementById('tg-script-output').value = buildTelegramAppsScript();
       document.getElementById('modal-telegram').classList.remove('hidden');
@@ -1859,19 +1928,27 @@ function firestoreYaz(koleksiyon, docId, fields) {
     document.getElementById('btn-open-telegram-modal').addEventListener('click', openTelegramModal);
     document.getElementById('btn-tg-settings-inline').addEventListener('click', openTelegramModal);
 
-    ['tg-channel-input', 'tg-filter-input'].forEach(id => {
-      document.getElementById(id).addEventListener('input', () => {
-        localStorage.setItem('kosbi_tg_channel', document.getElementById('tg-channel-input').value);
-        localStorage.setItem('kosbi_tg_filter', document.getElementById('tg-filter-input').value);
+    document.querySelectorAll('.tg-ch-input').forEach(inp => {
+      inp.addEventListener('input', () => {
+        const saved = {};
+        document.querySelectorAll('.tg-ch-input').forEach(el => {
+          saved[el.dataset.tgCat] = el.value.trim();
+        });
+        localStorage.setItem('kosbi_tg_channels', JSON.stringify(saved));
         document.getElementById('tg-script-output').value = buildTelegramAppsScript();
       });
+    });
+
+    document.getElementById('tg-filter-input').addEventListener('input', () => {
+      localStorage.setItem('kosbi_tg_filter', document.getElementById('tg-filter-input').value);
+      document.getElementById('tg-script-output').value = buildTelegramAppsScript();
     });
 
     document.getElementById('btn-copy-tg-script').addEventListener('click', async () => {
       const code = document.getElementById('tg-script-output').value;
       try {
         await navigator.clipboard.writeText(code);
-        showToast('Google Apps Script kodu kopyalandı!');
+        showToast('Çoklu kategori Apps Script kodu kopyalandı!');
       } catch {
         document.getElementById('tg-script-output').select();
         document.execCommand('copy');
@@ -1888,6 +1965,11 @@ function firestoreYaz(koleksiyon, docId, fields) {
       const card = document.getElementById('telegram-feed-card');
       const listEl = document.getElementById('telegram-feed-list');
       const countEl = document.getElementById('tg-feed-count');
+      // Sadece Öğretmen (Admin) panelinde görünür
+      if (!isTeacherAdmin()) {
+        card.classList.add('hidden');
+        return;
+      }
       const sorted = [...state.telegramFeed].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 12);
 
       card.classList.toggle('hidden', sorted.length === 0);
@@ -1897,7 +1979,7 @@ function firestoreYaz(koleksiyon, docId, fields) {
       listEl.innerHTML = sorted.map(msg => `
         <div class="rounded-xl bg-input border border-subtle p-2.5 space-y-1">
           <div class="flex items-center justify-between gap-2 text-[10px] text-mut">
-            <span class="font-extrabold text-sky-400">@${esc(msg.channel || 'telegram')}</span>
+            <span class="font-extrabold text-sky-400">${msg.category ? esc(msg.category) + ' · ' : ''}@${esc(msg.channel || 'telegram')}</span>
             <span>${formatRelTime(msg.createdAt)}</span>
           </div>
           <p class="text-xs text-main whitespace-pre-line leading-snug break-words">${esc(msg.text)}</p>
@@ -1955,6 +2037,33 @@ function firestoreYaz(koleksiyon, docId, fields) {
       return m.status === 'done' || m.status === 'finished' || m.status === 'Galibiyet' || m.status === 'Mağlubiyet';
     }
 
+    function cleanTeamPiece(str) {
+      return String(str || '')
+        .replace(/\b(SAAT|SAHA|DOHYO|P[İI]ST|R[İI]NG|ARENA|HAZIR|OLUN)\b[\s\S]*/i, '')
+        .replace(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b[\s\S]*/i, '')
+        .replace(/[\-–—:|]+$/, '')
+        .trim();
+    }
+
+    function extractCleanTeams(m) {
+      const rawRobot = String(m.robotName || m.robot || m.ourTeam || '').trim();
+      const rawOpp = String(m.opponent || '').trim();
+      if (rawOpp) {
+        let t1 = cleanTeamPiece(rawRobot) || rawRobot;
+        let t2 = cleanTeamPiece(rawOpp) || rawOpp;
+        if (/kosb[iİı]/i.test(t2) && !/kosb[iİı]/i.test(t1)) [t1, t2] = [t2, t1];
+        return { team1: t1, team2: t2 };
+      }
+      const vsMatch = rawRobot.match(/^(.+?)\s+(?:vs\.?|v\.?|x)\s+(.+)$/i);
+      if (vsMatch) {
+        let t1 = cleanTeamPiece(vsMatch[1]) || vsMatch[1].trim();
+        let t2 = cleanTeamPiece(vsMatch[2]) || vsMatch[2].trim();
+        if (/kosb[iİı]/i.test(t2) && !/kosb[iİı]/i.test(t1)) [t1, t2] = [t2, t1];
+        return { team1: t1, team2: t2 };
+      }
+      return { team1: cleanTeamPiece(rawRobot) || rawRobot, team2: '' };
+    }
+
     function renderCountdown() {
       const card = document.getElementById('countdown-card');
       const badge = document.getElementById('countdown-badge');
@@ -1982,34 +2091,40 @@ function firestoreYaz(koleksiyon, docId, fields) {
       const next = filtered[0];
       const diffSec = Math.floor((next.dt.getTime() - now) / 1000);
       const isLate = diffSec <= 0;
+      const isUrgent = diffSec <= 300;
+      const isWarn = diffSec <= 900 && !isUrgent;
       const abs = Math.abs(diffSec);
       const pad = n => String(n).padStart(2, '0');
       const hh = pad(Math.floor(abs / 3600)), mm = pad(Math.floor((abs % 3600) / 60)), ss = pad(abs % 60);
 
-      let timerCls = 'text-main';
-      if (isLate || diffSec <= 300) {
-        card.className = 'rounded-2xl bg-crimson-soft border-2 border-[#C11F28] p-4 sm:p-5 animate-urgent';
+      if (isUrgent) {
+        card.className = 'rounded-2xl bg-crimson-soft border-2 border-[#C11F28] p-4 sm:p-5 transition-all animate-urgent';
         badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-[#C11F28] text-white';
-        badge.textContent = isLate ? `MAÇ SAATİ • ${next.field}` : `ACİL (<5 DK) • ${next.field}`;
-        timerCls = 'text-crimson';
-        if ((diffSec === 300 || diffSec === 60 || diffSec === 0) && state.lastBeepSec !== diffSec) {
+        badge.textContent = isLate ? 'SAHAYA ÇIKIŞ ZAMANI!' : 'SON 5 DAKİKA — HAZIRLANIN';
+        if (state.soundEnabled && diffSec > -15 && diffSec % 10 === 0 && state.lastBeepSec !== diffSec) {
           state.lastBeepSec = diffSec;
-          playBeep(880, 0.22);
+          playBeep(920, 0.22);
         }
+      } else if (isWarn) {
+        card.className = 'rounded-2xl bg-amber-500/10 border-2 border-amber-500/50 p-4 sm:p-5 transition-all';
+        badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-amber-500 text-zinc-950';
+        badge.textContent = '15 DAKİKADAN AZ KALDI';
       } else {
-        card.className = 'rounded-2xl bg-surface border-2 border-main p-4 sm:p-5';
-        badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-[#4F4F4F] text-white';
-        badge.textContent = `SIRADAKİ • ${next.field} (${next.matchTime || next.time})`;
+        card.className = 'rounded-2xl bg-surface border-2 border-main p-4 sm:p-5 transition-all';
+        badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-elevated text-sec';
+        badge.textContent = `SIRADAKİ MAÇ · ${next.matchTime || next.time} (${next.field || 'SAHA'})`;
       }
 
+      const timerCls = isUrgent ? 'text-crimson' : isWarn ? 'text-amber-500' : 'text-main';
+      const nextTeams = extractCleanTeams(next);
       content.innerHTML = `
         <div class="flex justify-center mb-1">${catBadge(next.category)}</div>
         <div class="text-4xl sm:text-5xl font-black tracking-tight tabular-nums ${timerCls} my-1">
           ${isLate ? '-' : ''}${hh}:${mm}:${ss}
         </div>
         <div class="text-sm font-extrabold text-main">
-          ${esc(next.robotName || next.robot || next.ourTeam)}
-          ${next.opponent ? `<span class="text-sec font-semibold mx-1.5">vs</span><span class="text-crimson">${esc(next.opponent)}</span>` : ''}
+          ${esc(nextTeams.team1)}
+          ${nextTeams.team2 ? `<span class="text-sec font-semibold mx-1.5">vs</span><span class="text-crimson">${esc(nextTeams.team2)}</span>` : ''}
         </div>
       `;
     }
@@ -2028,23 +2143,40 @@ function firestoreYaz(koleksiyon, docId, fields) {
 
       container.innerHTML = list.map(m => {
         const done = isMatchDone(m);
+        const { team1, team2 } = extractCleanTeams(m);
         return `
-          <div class="rounded-2xl bg-surface border ${done ? 'border-subtle opacity-75' : 'border-main'} p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                ${catBadge(m.category)}
-                ${m.source === 'telegram' ? '<span class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/35 text-sky-400 text-[10px] font-extrabold">Telegram Oto</span>' : ''}
-                <span class="px-2 py-0.5 rounded-md bg-elevated text-xs font-black text-main tabular-nums">${esc(m.matchTime || m.time)}</span>
-                <span class="px-2 py-0.5 rounded-md bg-input border border-subtle text-[11px] font-bold text-sec">${esc(m.field)}</span>
-                <span class="px-2 py-0.5 rounded-md text-[11px] font-extrabold ${done ? 'bg-emerald-500/15 text-emerald-500' : 'bg-crimson-soft text-crimson'}">${done ? 'Bitti' : 'Bekliyor'}</span>
+          <div class="rounded-2xl bg-surface border ${done ? 'border-subtle opacity-75' : 'border-main'} p-3.5 sm:p-4 space-y-3">
+            <!-- Üst Satır: Sol [SAAT] [SAHA] — Sağ [BEKLİYOR / BİTTİ] -->
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-3 py-1.5 rounded-xl bg-input border border-main text-sm font-black text-main tabular-nums">${esc(m.matchTime || m.time)}</span>
+                <span class="px-3 py-1.5 rounded-xl bg-input border border-main text-xs font-extrabold text-main uppercase">${esc(m.field || 'SAHA')}</span>
               </div>
-              <button data-del-match="${m.id}" class="p-1.5 text-mut hover:text-crimson">✕</button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="px-3 py-1.5 rounded-xl border text-xs font-black uppercase ${
+                  done
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-500'
+                    : 'bg-crimson-soft border-crimson/40 text-crimson'
+                }">${done ? 'BİTTİ' : 'BEKLİYOR'}</span>
+                <button data-del-match="${m.id}" class="w-8 h-8 rounded-xl bg-elevated/60 hover:bg-crimson-soft text-mut hover:text-crimson flex items-center justify-center transition" title="Maçı Sil">✕</button>
+              </div>
             </div>
-            <div class="flex items-center justify-between gap-2 bg-input rounded-xl p-3 border border-subtle">
-              <div class="text-sm font-extrabold text-main truncate">${esc(m.robotName || m.robot || m.ourTeam)}</div>
-              ${m.opponent ? `<div class="text-xs font-bold text-crimson">vs ${esc(m.opponent)}</div>` : `<div class="text-[11px] text-sec">Pist Çıkışı</div>`}
-            </div>
-            ${m.notes ? `<p class="text-xs text-sec">Not: ${esc(m.notes)}</p>` : ''}
+
+            <!-- Alt Satır: İki Ayrı Takım Kutucuğu -->
+            ${team2
+              ? `<div class="grid grid-cols-2 gap-2.5">
+                  <div class="rounded-2xl bg-input border border-main px-3 py-4 flex items-center justify-center text-center min-h-[60px]">
+                    <span class="text-sm sm:text-base font-black text-main break-words leading-snug">${esc(team1)}</span>
+                  </div>
+                  <div class="rounded-2xl bg-input border border-main px-3 py-4 flex items-center justify-center text-center min-h-[60px]">
+                    <span class="text-sm sm:text-base font-black text-crimson break-words leading-snug">${esc(team2)}</span>
+                  </div>
+                </div>`
+              : `<div class="rounded-2xl bg-input border border-main px-3 py-4 flex items-center justify-center text-center min-h-[60px]">
+                  <span class="text-sm sm:text-base font-black text-main break-words leading-snug">${esc(team1)}</span>
+                </div>`
+            }
+
             <button data-toggle-match="${m.id}" data-done="${done ? '1' : '0'}" class="w-full py-2.5 rounded-xl text-xs font-extrabold transition active:scale-95 ${done ? 'bg-elevated text-main' : 'btn-crimson'}">
               ${done ? 'Bekleyenlere Geri Al' : 'Maç Bitti Olarak İşaretle ✓'}
             </button>
