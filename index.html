@@ -2,10 +2,6 @@
 <html lang="tr" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalabl<!DOCTYPE html>
-<html lang="tr" data-theme="dark">
-<head>
-  <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0E0E11" id="meta-theme-color" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -1741,13 +1737,31 @@ function trLower(str) {
 function temizleTakimAdi(str) {
   return String(str || "")
     .replace(/(?:\\bsaat\\s*)?\\b([01]?\\d|2[0-3])[:.]([0-5]\\d)\\b(?:(?:\\s+|')(?:d[ae]|t[ae])\\b)?/gi, " ")
+    .replace(/\\b\\d{1,3}\\s*(?:dk|dakika)\\s*(?:sonra|i[çc]inde|kala)\\b/gi, " ")
     .replace(/\\b(?:dohyo|p[iİı]st|saha|r[iİı]ng|arena|kort)\\b(?:\\s*[:#-]?\\s*(?:\\d+[a-z]?|[a-z]\\b))?(?:(?:\\s+|')(?:d[ae]|t[ae])\\b)?/gi, " ")
-    .replace(/(?:\\bhaz[ıi]r\\s+olun\\b|\\bsahaya\\s+[çc][ıi]k[ıi]n\\b|\\bbekleniyor\\b)[\\s\\S]*/gi, " ")
+    .replace(/(?:\\bhaz[ıi]r\\s+olun\\b|\\bsahaya\\s+[çc][ıi]k[ıi]n\\b|\\bbekleniyor\\b|\\bma[çc][ıi]n[ıi]z\\s+ba[şs]layacak\\b|\\bba[şs]l[ıi]yor\\b)[\\s\\S]*/gi, " ")
     .replace(/\\s+(?:robotlar[ıi]|ma[çc][ıi]|tak[ıi]mlar[ıi]|saat|da|de|ta|te)$/gi, "")
     .replace(/^(?:saat|da|de|ta|te)\\s+/gi, "")
     .replace(/\\s{2,}/g, " ")
     .replace(/^[\\-–—:|,.\\s]+|[\\-–—:|,.\\s]+$/g, "")
     .trim();
+}
+
+function hesaplaMacSaati(metin, msgDateMs) {
+  const timeMatch = String(metin || "").match(/\\b([01]?\\d|2[0-3])[:.]([0-5]\\d)\\b/);
+  if (timeMatch) {
+    return timeMatch[1].padStart(2, "0") + ":" + timeMatch[2];
+  }
+  const relMinMatch = String(metin || "").match(/\\b(\\d{1,3})\\s*(?:dk|dakika)\\s*(?:sonra|i[çc]inde|kala)\\b/i);
+  const immediateMatch = /\\b(?:hemen|[şs]imdi|az\\s+sonra)\\b/i.test(String(metin || ""));
+  if (relMinMatch || immediateMatch) {
+    const addMins = relMinMatch ? Number(relMinMatch[1]) : 1;
+    const baseMs = msgDateMs || Date.now();
+    const hedef = new Date(baseMs + addMins * 60000);
+    const trStr = Utilities.formatDate(hedef, "Europe/Istanbul", "HH:mm");
+    return trStr;
+  }
+  return "";
 }
 
 function ayiklaTakimlar(metin) {
@@ -1774,7 +1788,267 @@ function ayiklaTakimlar(metin) {
   }
   return { robotName: temizleTakimAdi(ilkSatir) || ilkSatir.slice(0, 40), opponent: "" };
 }
-// ... existing code ... -->
+
+function telegramKontrolEt() {
+  if (!TELEGRAM_KANALLARI || TELEGRAM_KANALLARI.length === 0) return;
+  const props = PropertiesService.getScriptProperties();
+
+  TELEGRAM_KANALLARI.forEach(cfg => {
+    const kanal = cfg.channel;
+    const kategori = cfg.category || "Diğer";
+    if (!kanal) return;
+
+    const url = "https://t.me/s/" + kanal;
+    const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText("UTF-8");
+    const propKey = "LAST_TG_MSG_ID_" + kanal;
+    let lastId = Number(props.getProperty(propKey) || "0");
+
+    const blocks = html.split("tgme_widget_message_wrap").slice(1);
+    const parsed = [];
+
+    blocks.forEach(block => {
+      const idMatch = block.match(/data-post="[^"\\/]+\\/(\\d+)"/);
+      const textMatch = block.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\\s\\S]*?)<\\/div>/);
+      if (!idMatch || !textMatch) return;
+      const msgId = Number(idMatch[1]);
+      const dateMatch = block.match(/datetime="([^"]+)"/);
+      const msgDateMs = dateMatch ? Date.parse(dateMatch[1]) : Date.now();
+      const text = textMatch[1]
+        .replace(/<br\\s*\\/?>/gi, "\\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .trim();
+      if (text) parsed.push({ msgId, text, msgDateMs: isNaN(msgDateMs) ? Date.now() : msgDateMs });
+    });
+
+    if (parsed.length === 0) return;
+    const targets = lastId === 0 ? parsed.slice(-5) : parsed.filter(m => m.msgId > lastId);
+
+    targets.forEach(m => {
+      const nowMs = String(Date.now());
+      const docKey = "tg_" + kanal + "_" + m.msgId;
+
+      firestoreYaz("telegram_feed", docKey, {
+        text: { stringValue: m.text },
+        channel: { stringValue: kanal },
+        category: { stringValue: kategori },
+        msgId: { integerValue: String(m.msgId) },
+        createdAt: { integerValue: nowMs }
+      });
+
+      const matchTime = hesaplaMacSaati(m.text, m.msgDateMs);
+      const lowerText = trLower(m.text);
+      const filterOk = FILTRE_KELIMELERI.length === 0 || FILTRE_KELIMELERI.some(k => lowerText.includes(trLower(k)));
+
+      if (matchTime && filterOk) {
+        const fieldMatch = m.text.match(/(dohyo|p[iİı]st|saha|r[iİı]ng|arena|kort)\\s*[:#-]?\\s*[a-z0-9]+/i);
+        const field = fieldMatch ? fieldMatch[0].toUpperCase() : "SAHA";
+        const { robotName, opponent } = ayiklaTakimlar(m.text);
+        const pairSlug = trLower(robotName + "_" + opponent).replace(/[^a-z0-9çğıöşü]+/g, "_").slice(0, 48);
+        const matchDocKey = pairSlug ? ("tg_m_" + kanal + "_" + pairSlug) : docKey;
+
+        firestoreYaz("matches", matchDocKey, {
+          category: { stringValue: kategori },
+          robotName: { stringValue: robotName },
+          matchTime: { stringValue: matchTime },
+          field: { stringValue: field },
+          opponent: { stringValue: opponent },
+          notes: { stringValue: "" },
+          status: { stringValue: "upcoming" },
+          source: { stringValue: "telegram" },
+          createdAt: { integerValue: nowMs }
+        });
+      }
+
+      if (m.msgId > lastId) lastId = m.msgId;
+    });
+
+    props.setProperty(propKey, String(lastId));
+  });
+}
+
+function firestoreYaz(koleksiyon, docId, fields) {
+  const endpoint = "https://firestore.googleapis.com/v1/projects/" + FIREBASE_PROJECT_ID +
+    "/databases/(default)/documents/" + koleksiyon + "/" + docId + "?key=" + FIREBASE_API_KEY;
+  UrlFetchApp.fetch(endpoint, {
+    method: "patch",
+    contentType: "application/json",
+    payload: JSON.stringify({ fields: fields }),
+    muteHttpExceptions: true
+  });
+}`;
+
+      document.getElementById('tg-script-output').value = script;
+      return script;
+    }
+
+    function openTelegramModal() {
+      if (!isTeacherAdmin()) {
+        showToast('Telegram ayarlarına sadece Öğretmen / Admin erişebilir.', 'error');
+        return;
+      }
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem('kosbi_tg_channels') || '{}'); } catch (e) {}
+      document.querySelectorAll('.tg-ch-input').forEach(inp => {
+        inp.value = saved[inp.id] || '';
+      });
+      document.getElementById('tg-filter-input').value = localStorage.getItem('kosbi_tg_filters') ?? 'KOSBİ, KOSBI';
+      buildTelegramScript();
+      document.getElementById('modal-telegram').classList.remove('hidden');
+    }
+
+    document.getElementById('btn-open-telegram-modal').addEventListener('click', openTelegramModal);
+    document.getElementById('btn-tg-settings-inline').addEventListener('click', openTelegramModal);
+
+    document.querySelectorAll('.tg-ch-input').forEach(inp => {
+      inp.addEventListener('input', buildTelegramScript);
+    });
+    document.getElementById('tg-filter-input').addEventListener('input', buildTelegramScript);
+
+    document.getElementById('btn-copy-tg-script').addEventListener('click', () => {
+      const out = document.getElementById('tg-script-output');
+      out.select();
+      out.setSelectionRange(0, 99999);
+      try {
+        document.execCommand('copy');
+        showToast('Çoklu kanal Telegram kodu panoya kopyalandı!');
+      } catch (e) {
+        showToast('Kopyalama başarısız, metni elle seçip kopyalayın', 'error');
+      }
+    });
+
+    document.getElementById('btn-toggle-tg-feed').addEventListener('click', () => {
+      state.tgFeedOpen = !state.tgFeedOpen;
+      document.getElementById('telegram-feed-list').classList.toggle('hidden', !state.tgFeedOpen);
+    });
+
+    function renderTelegramFeed() {
+      const card = document.getElementById('telegram-feed-card');
+      const listEl = document.getElementById('telegram-feed-list');
+      const countEl = document.getElementById('tg-feed-count');
+      const inlineSettingsBtn = document.getElementById('btn-tg-settings-inline');
+      const admin = isTeacherAdmin();
+
+      if (inlineSettingsBtn) inlineSettingsBtn.classList.toggle('hidden', !admin);
+
+      const sorted = [...state.telegramFeed]
+        .filter(matchCat)
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, 15);
+
+      if (sorted.length === 0) {
+        card.classList.add('hidden');
+        return;
+      }
+
+      card.classList.remove('hidden');
+      countEl.textContent = String(sorted.length);
+      listEl.innerHTML = sorted.map(item => `
+        <div class="rounded-xl bg-input border border-main px-3 py-2 flex items-start justify-between gap-2">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${item.category ? catBadge(item.category) : ''}
+              <span class="text-[10px] font-extrabold text-sky-400">@${esc(item.channel || 'telegram')}</span>
+              <span class="text-[10px] text-mut">· ${formatRelTime(item.createdAt)}</span>
+            </div>
+            <p class="text-xs text-main whitespace-pre-line break-words leading-snug">${esc(item.text)}</p>
+          </div>
+          ${admin ? `<button data-del-tg="${item.id}" class="w-6 h-6 rounded-lg bg-elevated/70 hover:bg-crimson-soft text-mut hover:text-crimson flex items-center justify-center shrink-0 text-[11px]" title="Akıştan Kaldır">✕</button>` : ''}
+        </div>
+      `).join('');
+
+      if (admin) {
+        listEl.querySelectorAll('[data-del-tg]').forEach(btn => {
+          btn.addEventListener('click', () => safeDbOp(deleteDoc(doc(db, 'telegram_feed', btn.dataset.delTg))));
+        });
+      }
+    }
+
+    document.getElementById('btn-open-match-modal').addEventListener('click', () => {
+      document.getElementById('form-match').reset();
+      if (state.selectedCategory !== 'Tümü') document.getElementById('match-category').value = state.selectedCategory;
+      document.getElementById('modal-match').classList.remove('hidden');
+    });
+
+    document.getElementById('form-match').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ok = await safeDbOp(addDoc(collection(db, 'matches'), {
+        category: document.getElementById('match-category').value,
+        robotName: document.getElementById('match-robot').value.trim(),
+        matchTime: normalizeTimeStr(document.getElementById('match-time').value),
+        field: document.getElementById('match-field').value.trim(),
+        opponent: document.getElementById('match-opponent').value.trim(),
+        notes: document.getElementById('match-notes').value.trim(),
+        status: 'upcoming',
+        createdAt: Date.now()
+      }), 'Maç eklendi!');
+      if (ok) document.getElementById('modal-match').classList.add('hidden');
+    });
+
+    document.getElementById('btn-toggle-sound').addEventListener('click', () => {
+      state.soundEnabled = !state.soundEnabled;
+      document.getElementById('icon-sound-on').classList.toggle('hidden', !state.soundEnabled);
+      document.getElementById('icon-sound-off').classList.toggle('hidden', state.soundEnabled);
+      document.getElementById('label-sound').textContent = state.soundEnabled ? 'Uyarı Açık' : 'Uyarı Kapalı';
+      if (state.soundEnabled) {
+        playBeep(880, 0.15);
+        showToast('Sesli uyarı aktif (5 dk kala bip)');
+      } else {
+        showToast('Sesli uyarı kapatıldı');
+      }
+    });
+
+    document.querySelectorAll('.match-filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.matchFilter = btn.dataset.matchFilter;
+        document.querySelectorAll('.match-filter-btn').forEach(b => {
+          const active = b.dataset.matchFilter === state.matchFilter;
+          b.className = `match-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+            active ? 'bg-elevated text-main' : 'text-sec hover:text-main'
+          }`;
+        });
+        renderMatches();
+      });
+    });
+
+    function isMatchDone(m) {
+      return m.status === 'done' || m.completed === true;
+    }
+
+    function getMatchLiveStatus(m, nowMs = Date.now()) {
+      if (isMatchDone(m)) return 'done';
+      const dt = timeToToday(m.matchTime || m.time);
+      if (dt && dt.getTime() <= nowMs) return 'started';
+      return 'waiting';
+    }
+
+    function cleanTeamPiece(str) {
+      return String(str || '')
+        .replace(/(?:\bsaat\s*)?\b([01]?\d|2[0-3])[:.]([0-5]\d)\b(?:(?:\s+|')(?:d[ae]|t[ae])\b)?/gi, ' ')
+        .replace(/\b\d{1,3}\s*(?:dk|dakika)\s*(?:sonra|i[çc]inde|kala)\b/gi, ' ')
+        .replace(/\b(?:dohyo|p[iİı]st|saha|r[iİı]ng|arena|kort)\b(?:\s*[:#-]?\s*(?:\d+[a-z]?|[a-z]\b))?(?:(?:\s+|')(?:d[ae]|t[ae])\b)?/gi, ' ')
+        .replace(/(?:\bhaz[ıi]r\s+olun\b|\bsahaya\s+[çc][ıi]k[ıi]n\b|\bbekleniyor\b|\bma[çc][ıi]n[ıi]z\s+ba[şs]layacak\b|\bba[şs]l[ıi]yor\b)[\s\S]*/gi, ' ')
+        .replace(/\s+(?:robotlar[ıi]|ma[çc][ıi]|tak[ıi]mlar[ıi]|saat|da|de|ta|te)$/gi, '')
+        .replace(/^(?:saat|da|de|ta|te)\s+/gi, '')
+        .replace(/\s{2,}/g, ' ')
+        .replace(/^[\-–—:|,.\s]+|[\-–—:|,.\s]+$/g, '')
+        .trim();
+    }
+
+    function extractCleanTeams(m) {
+      const rawRobot = String(m.robotName || m.robot || '').trim();
+      const rawOpp = String(m.opponent || '').trim();
+      if (rawOpp) {
+        let t1 = cleanTeamPiece(rawRobot) || rawRobot;
+        let t2 = cleanTeamPiece(rawOpp) || rawOpp;
+        if (/kosb[iİı]/i.test(t2) && !/kosb[iİı]/i.test(t1)) [t1, t2] = [t2, t1];
+        return { team1: t1, team2: t2 };
+      }
       let vsMatch =
         rawRobot.match(/^(.+?)\s+(?:vs\.?|v\.?|x|ve|ile|&)\s+(.+)$/i) ||
         rawRobot.match(/^(.+?)\s+[\-–—\/]\s+(.+)$/i);
@@ -1794,39 +2068,6 @@ function ayiklaTakimlar(metin) {
         return { team1: t1, team2: t2 };
       }
       return { team1: cleanTeamPiece(rawRobot) || rawRobot, team2: '' };
-    }
-
-    // Takım adlarını ayır: ayrı rakip alanı varsa onu kullan, yoksa maç adından çıkar.
-    function cleanTeamPiece(value) {
-      return String(value || '')
-        .replace(/\b(?:saat\s*)?(?:[01]?\d|2[0-3])[:.]([0-5]\d)\b/gi, ' ')
-        .replace(/\b(?:saha|pist|dohyo|ring|arena|kort)\s*[:#-]?\s*\w*/gi, ' ')
-        .replace(/\s+/g, ' ').replace(/^[\s\-–—:|,.]+|[\s\-–—:|,.]+$/g, '').trim();
-    }
-
-    function extractCleanTeams(match) {
-      const first = match?.team1 || match?.robotName || match?.robot || match?.name || '';
-      const second = match?.team2 || match?.opponent || match?.rakip || '';
-      if (String(second).trim()) return { team1: cleanTeamPiece(first), team2: cleanTeamPiece(second) };
-      const raw = String(first).trim();
-      let split = raw.match(/^(.+?)\s+(?:vs\.?|v\.?|x|ve|ile|&)\s+(.+)$/i);
-      if (!split) split = raw.match(/^(.+?)\s*[-–—/]\s*(.+)$/);
-      if (!split) return { team1: cleanTeamPiece(raw) || raw, team2: '' };
-      let a = cleanTeamPiece(split[1]), b = cleanTeamPiece(split[2]);
-      const suffix = /^(?:\d+[a-z]?|[a-z]\d*|sumo\s*\d*|robot\s*\d*)$/i;
-      if (!a || !b || suffix.test(b)) return { team1: cleanTeamPiece(raw) || raw, team2: '' };
-      if (/kosb[iİı]/i.test(b) && !/kosb[iİı]/i.test(a)) [a, b] = [b, a];
-      return { team1: a, team2: b };
-    }
-
-    function matchCountdownMessage(diffSec) {
-      if (diffSec <= 0) return 'Maçınızın başlama saati geldi.';
-      if (diffSec < 60) return `Maçınız ${diffSec} saniye içinde başlayacak.`;
-      const mins = Math.ceil(diffSec / 60);
-      if (mins <= 5) return `Maçınız ${mins} dakika içinde başlayacak.`;
-      if (mins < 60) return `Maçınız ${mins} dakika sonra başlayacak.`;
-      const hours = Math.floor(mins / 60), rest = mins % 60;
-      return `Maçınız ${hours} saat${rest ? ` ${rest} dakika` : ''} sonra başlayacak.`;
     }
 
     function renderCountdown(fromTick = false) {
@@ -1880,7 +2121,7 @@ function ayiklaTakimlar(metin) {
       if (isUrgent) {
         card.className = 'rounded-2xl bg-crimson-soft border-2 border-[#C11F28] p-4 sm:p-5 transition-all animate-urgent';
         badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-[#C11F28] text-white';
-        badge.textContent = matchCountdownMessage(diffSec);
+        badge.textContent = 'SON 5 DAKİKA — HAZIRLANIN';
         if (state.soundEnabled && diffSec % 10 === 0 && state.lastBeepSec !== diffSec) {
           state.lastBeepSec = diffSec;
           playBeep(920, 0.22);
@@ -1888,7 +2129,7 @@ function ayiklaTakimlar(metin) {
       } else if (isWarn) {
         card.className = 'rounded-2xl bg-amber-500/10 border-2 border-amber-500/50 p-4 sm:p-5 transition-all';
         badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-amber-500 text-zinc-950';
-        badge.textContent = matchCountdownMessage(diffSec);
+        badge.textContent = '15 DAKİKADAN AZ KALDI';
       } else {
         card.className = 'rounded-2xl bg-surface border-2 border-main p-4 sm:p-5 transition-all';
         badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-elevated text-sec';
@@ -1906,7 +2147,6 @@ function ayiklaTakimlar(metin) {
           ${esc(nextTeams.team1)}
           ${nextTeams.team2 ? `<span class="text-sec font-semibold mx-1.5">vs</span><span class="text-crimson">${esc(nextTeams.team2)}</span>` : ''}
         </div>
-        <div class="text-xs font-bold text-sec mt-1">${esc(matchCountdownMessage(diffSec))}</div>
       `;
     }
 
@@ -2602,2736 +2842,6 @@ function ayiklaTakimlar(metin) {
       unlockAndStart();
     } else {
       document.getElementById('input-team-pin').focus();
-    }
-  </script>
-</body>
-</html>e=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0E0E11" id="meta-theme-color" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="KOSBİ Pit" />
-  <title>ÖZEL KOSBİ Zülfü - Mevlüt Çelik MTAL — IZTECH RoboLeague Pit</title>
-
-  <!-- Okul Kalkanı SVG Favicon -->
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 230'%3E%3Cpath d='M100 10 C128 10 144 26 168 34 L178 38 C184 88 182 142 156 178 C139 201 118 214 100 222 C82 214 61 201 44 178 C18 142 16 88 22 38 L32 34 C56 26 72 10 100 10 Z' fill='%23FFFFFF' stroke='%234F4F4F' stroke-width='9'/%3E%3Cpath d='M100 19 C125 19 140 34 162 41 L169 44 C174 89 172 138 148 171 C133 192 115 204 100 211 C85 204 67 192 52 171 C28 138 26 89 31 44 L38 41 C60 34 75 19 100 19 Z' fill='none' stroke='%23B81D24' stroke-width='2.5'/%3E%3Cg transform='translate(100,122)'%3E%3Cg transform='rotate(-45)'%3E%3Crect x='-36' y='-19' width='72' height='38' rx='19' fill='none' stroke='%23555555' stroke-width='12'/%3E%3C/g%3E%3Cg transform='rotate(45)'%3E%3Crect x='-36' y='-19' width='72' height='38' rx='19' fill='none' stroke='%23C11F28' stroke-width='12'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" />
-
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Inter Font -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
-
-  <style>
-    /* ==================== KOSBİ MTAL KURUMSAL RENK DEĞİŞKENLERİ ==================== */
-    :root,
-    [data-theme="dark"] {
-      --bg-app: #0E0E11;
-      --bg-surface: #18181D;
-      --bg-elevated: #222229;
-      --bg-input: #131317;
-      --border-main: #2E2E38;
-      --border-subtle: #24242C;
-      --text-primary: #F8F8FA;
-      --text-secondary: #A1A1AA;
-      --text-muted: #71717A;
-      --accent-red: #C11F28;
-      --accent-red-dark: #B81D24;
-      --accent-red-hover: #9E1820;
-      --accent-red-soft: rgba(193, 31, 40, 0.16);
-      --accent-charcoal: #4F4F4F;
-      --nav-bg: rgba(14, 14, 17, 0.96);
-      --header-bg: rgba(14, 14, 17, 0.94);
-    }
-
-    [data-theme="light"] {
-      --bg-app: #F4F4F6;
-      --bg-surface: #FFFFFF;
-      --bg-elevated: #F4F4F6;
-      --bg-input: #F9F9FB;
-      --border-main: #E4E4E7;
-      --border-subtle: #EFEFF2;
-      --text-primary: #111114;
-      --text-secondary: #52525B;
-      --text-muted: #71717A;
-      --accent-red: #C11F28;
-      --accent-red-dark: #B81D24;
-      --accent-red-hover: #9E1820;
-      --accent-red-soft: rgba(193, 31, 40, 0.12);
-      --accent-charcoal: #4F4F4F;
-      --nav-bg: rgba(255, 255, 255, 0.96);
-      --header-bg: rgba(255, 255, 255, 0.95);
-    }
-
-    body {
-      background-color: var(--bg-app);
-      color: var(--text-primary);
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      -webkit-tap-highlight-color: transparent;
-      overscroll-behavior-y: none;
-    }
-
-    .bg-app { background-color: var(--bg-app); }
-    .bg-surface { background-color: var(--bg-surface); }
-    .bg-elevated { background-color: var(--bg-elevated); }
-    .bg-input { background-color: var(--bg-input); }
-    .border-main { border-color: var(--border-main); }
-    .border-subtle { border-color: var(--border-subtle); }
-    .text-main { color: var(--text-primary); }
-    .text-sec { color: var(--text-secondary); }
-    .text-mut { color: var(--text-muted); }
-
-    /* KOSBİ Kırmızı Aksiyon Butonu */
-    .btn-crimson {
-      background-color: var(--accent-red);
-      color: #FFFFFF;
-    }
-    .btn-crimson:hover {
-      background-color: var(--accent-red-hover);
-    }
-
-    .text-crimson { color: var(--accent-red); }
-    .bg-crimson-soft { background-color: var(--accent-red-soft); }
-    .border-crimson { border-color: var(--accent-red); }
-
-    .tabular-nums { font-variant-numeric: tabular-nums; }
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-
-    /* Acil Nabız Animasyonu (KOSBİ Kırmızısı) */
-    @keyframes pulse-crimson {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(193, 31, 40, 0.5); border-color: rgba(193, 31, 40, 1); }
-      50% { box-shadow: 0 0 18px 2px rgba(193, 31, 40, 0.22); border-color: rgba(193, 31, 40, 0.45); }
-    }
-    .animate-urgent {
-      animation: pulse-crimson 1.5s ease-in-out infinite;
-    }
-
-    @keyframes shake-x {
-      0%, 100% { transform: translateX(0); }
-      20%, 60% { transform: translateX(-6px); }
-      40%, 80% { transform: translateX(6px); }
-    }
-    .animate-shake {
-      animation: shake-x 0.35s ease-in-out;
-    }
-
-    .pb-safe-nav {
-      padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
-    }
-    .bottom-nav-bar {
-      background-color: var(--nav-bg);
-      padding-bottom: env(safe-area-inset-bottom, 0px);
-    }
-    .header-glass {
-      background-color: var(--header-bg);
-    }
-  </style>
-</head>
-<body class="min-h-screen flex flex-col">
-
-  <!-- ==================== TAKIM PIN KİLİDİ EKRANI ==================== -->
-  <div id="pin-gate" class="fixed inset-0 z-[100] bg-app flex items-center justify-center p-4">
-    <div id="pin-card" class="w-full max-w-sm rounded-3xl bg-surface border border-main p-6 sm:p-7 shadow-2xl space-y-5 text-center">
-      <!-- Okul Kalkan Logosu -->
-      <div class="w-20 h-20 mx-auto rounded-2xl bg-white border border-zinc-300 shadow-md flex items-center justify-center p-1.5">
-        <svg viewBox="0 0 200 230" class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
-          <path d="M100 8 C128 8 144 24 168 32 L178 36 C185 88 182 142 156 178 C139 202 118 215 100 223 C82 215 61 202 44 178 C18 142 15 88 22 36 L32 32 C56 24 72 8 100 8 Z" fill="#FFFFFF" stroke="#4F4F4F" stroke-width="8.5" stroke-linejoin="round"/>
-          <path d="M100 17 C125 17 140 31 162 39 L169 42 C175 89 172 138 149 171 C134 193 115 204 100 212 C85 204 66 193 51 171 C28 138 25 89 31 42 L38 39 C60 31 75 17 100 17 Z" fill="none" stroke="#B81D24" stroke-width="2.2" stroke-linejoin="round"/>
-          <text x="100" y="54" text-anchor="middle" fill="#B81D24" font-family="Inter, Arial, sans-serif" font-weight="900" font-size="16" letter-spacing="0.3">ÖZEL KOSBİ</text>
-          <text x="100" y="71" text-anchor="middle" fill="#111111" font-family="Inter, Arial, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.1">ZÜLFÜ - MEVLÜT ÇELİK</text>
-          <g transform="translate(100, 122)">
-            <g transform="rotate(-45)">
-              <rect x="-35" y="-19" width="70" height="38" rx="19" fill="none" stroke="#555555" stroke-width="11"/>
-            </g>
-            <g transform="rotate(45)">
-              <rect x="-35" y="-19" width="70" height="38" rx="19" fill="none" stroke="#FFFFFF" stroke-width="15"/>
-              <rect x="-35" y="-19" width="70" height="38" rx="19" fill="none" stroke="#C11F28" stroke-width="11"/>
-            </g>
-            <g transform="rotate(-45)">
-              <path d="M -16 -19 L 16 -19" fill="none" stroke="#FFFFFF" stroke-width="15" stroke-linecap="butt"/>
-              <path d="M -20 -19 L 20 -19" fill="none" stroke="#555555" stroke-width="11" stroke-linecap="butt"/>
-            </g>
-          </g>
-          <text x="100" y="189" text-anchor="middle" fill="#111111" font-family="Inter, Arial, sans-serif" font-weight="900" font-size="22" letter-spacing="1.2">MTAL</text>
-        </svg>
-      </div>
-
-      <div class="space-y-1">
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-crimson-soft border border-crimson/35 text-[10px] font-black uppercase tracking-wider text-crimson">
-          Takım Korumalı Erişim
-        </span>
-        <h2 class="text-lg font-black text-main tracking-tight">KOSBİ MTAL Pit Sistemi</h2>
-        <p class="text-xs text-sec">Devam etmek için kulüp tarafından paylaşılan Takım PIN kodunu girin.</p>
-      </div>
-
-      <form id="form-pin-gate" class="space-y-3 text-left">
-        <div class="relative">
-          <input id="input-team-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="16" placeholder="Takım PIN Kodu" class="w-full pl-4 pr-11 py-3.5 rounded-xl bg-input border border-main text-center text-lg font-black tracking-[0.25em] text-main placeholder:tracking-normal placeholder:font-semibold placeholder:text-sm focus:outline-none focus:border-crimson" required />
-          <button type="button" id="btn-toggle-pin-vis" class="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-sec hover:text-main" title="PIN Göster/Gizle">
-            <svg id="icon-pin-show" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-            </svg>
-            <svg id="icon-pin-hide" class="w-4 h-4 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-            </svg>
-          </button>
-        </div>
-
-        <p id="pin-error-msg" class="hidden text-center text-xs font-extrabold text-crimson">
-          Hatalı PIN kodu! Lütfen tekrar deneyin.
-        </p>
-
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm shadow-md transition active:scale-95">
-          Sisteme Giriş Yap
-        </button>
-      </form>
-
-      <p class="text-[10px] text-mut">PIN doğrulandıktan sonra bu cihazda hatırlanır.</p>
-    </div>
-  </div>
-
-  <!-- ==================== ÜST BAR (HEADER) ==================== -->
-  <header class="sticky top-0 z-30 header-glass backdrop-blur-md border-b border-main">
-    <div class="max-w-3xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
-      <!-- Sol: Okul Kalkan Logosu & Başlık -->
-      <div class="flex items-center gap-2.5 min-w-0">
-        <button id="btn-logo-trigger" class="w-11 h-11 rounded-xl bg-white border border-zinc-300 shadow-sm flex items-center justify-center overflow-hidden shrink-0 hover:opacity-95 transition active:scale-95 p-0.5" title="Okul Logosu ve Tema Ayarları">
-          <!-- Özel yüklenen logo (varsa) -->
-          <img id="school-logo-img" src="" alt="ÖZEL KOSBİ Zülfü - Mevlüt Çelik MTAL" class="w-full h-full object-contain hidden" />
-          <!-- Varsayılan Birebir Okul Kalkanı Vektör SVG -->
-          <svg id="school-logo-svg" viewBox="0 0 200 230" class="w-full h-full" xmlns="http://www.w3.org/2000/svg">
-            <path d="M100 8 C128 8 144 24 168 32 L178 36 C185 88 182 142 156 178 C139 202 118 215 100 223 C82 215 61 202 44 178 C18 142 15 88 22 36 L32 32 C56 24 72 8 100 8 Z" fill="#FFFFFF" stroke="#4F4F4F" stroke-width="8.5" stroke-linejoin="round"/>
-            <path d="M100 17 C125 17 140 31 162 39 L169 42 C175 89 172 138 149 171 C134 193 115 204 100 212 C85 204 66 193 51 171 C28 138 25 89 31 42 L38 39 C60 31 75 17 100 17 Z" fill="none" stroke="#B81D24" stroke-width="2.2" stroke-linejoin="round"/>
-            <text x="100" y="54" text-anchor="middle" fill="#B81D24" font-family="Inter, Arial, sans-serif" font-weight="900" font-size="16" letter-spacing="0.3">ÖZEL KOSBİ</text>
-            <text x="100" y="71" text-anchor="middle" fill="#111111" font-family="Inter, Arial, sans-serif" font-weight="800" font-size="11.2" letter-spacing="0.1">ZÜLFÜ - MEVLÜT ÇELİK</text>
-            <g transform="translate(100, 122)">
-              <g transform="rotate(-45)">
-                <rect x="-35" y="-19" width="70" height="38" rx="19" fill="none" stroke="#555555" stroke-width="11"/>
-              </g>
-              <g transform="rotate(45)">
-                <rect x="-35" y="-19" width="70" height="38" rx="19" fill="none" stroke="#FFFFFF" stroke-width="15"/>
-                <rect x="-35" y="-19" width="70" height="38" rx="19" fill="none" stroke="#C11F28" stroke-width="11"/>
-              </g>
-              <g transform="rotate(-45)">
-                <path d="M -16 -19 L 16 -19" fill="none" stroke="#FFFFFF" stroke-width="15" stroke-linecap="butt"/>
-                <path d="M -20 -19 L 20 -19" fill="none" stroke="#555555" stroke-width="11" stroke-linecap="butt"/>
-              </g>
-            </g>
-            <text x="100" y="189" text-anchor="middle" fill="#111111" font-family="Inter, Arial, sans-serif" font-weight="900" font-size="22" letter-spacing="1.2">MTAL</text>
-          </svg>
-        </button>
-
-        <div class="min-w-0">
-          <div class="flex items-center gap-1.5">
-            <h1 class="text-sm sm:text-base font-black tracking-tight text-main leading-tight truncate">
-              KOSBİ MTAL Pit
-            </h1>
-            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-elevated border border-main text-[10px] font-bold shrink-0">
-              <span id="sync-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-              <span id="sync-text" class="text-sec">Kilitli</span>
-            </span>
-          </div>
-          <p class="text-[11px] font-semibold text-sec truncate">IZTECH RoboLeague</p>
-        </div>
-      </div>
-
-      <!-- Sağ: Yardım + Hızlı Tema Değiştirici + Rol & Profil -->
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-open-help" class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface hover:bg-elevated border border-main text-sec hover:text-main flex items-center justify-center transition active:scale-95 font-black text-sm" title="Yardım ve Kullanım Rehberi">
-          ?
-        </button>
-
-        <button id="btn-quick-theme" class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-surface hover:bg-elevated border border-main text-main flex items-center justify-center transition active:scale-95" title="Koyu / Açık Tema Değiştir">
-          <svg id="icon-sun" class="w-4 h-4 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
-          </svg>
-          <svg id="icon-moon" class="w-4 h-4 text-zinc-700 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-          </svg>
-        </button>
-
-        <button id="btn-open-role" class="h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl bg-surface hover:bg-elevated border border-main flex items-center gap-1.5 transition active:scale-95 max-w-[150px] sm:max-w-[200px]" title="Departman ve Rol Seçimi">
-          <span id="header-role-icon" class="shrink-0 text-crimson"></span>
-          <span id="header-role-label" class="text-xs font-extrabold text-main truncate">Pit Ekibi</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- ==================== ÇOKLU DEPARTMAN CANLI DUYURU PANOSU ==================== -->
-    <div id="announcement-bar" class="border-t border-subtle bg-surface/95 transition-colors">
-      <div class="max-w-3xl mx-auto px-3 sm:px-4 py-2 space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <button id="btn-toggle-ann-board" type="button" class="flex items-center gap-2 min-w-0 text-left group">
-            <span class="w-2 h-2 rounded-full bg-[#C11F28] shrink-0"></span>
-            <span class="text-xs font-extrabold text-main">Departman Duyuruları</span>
-            <span id="ann-count-badge" class="px-1.5 py-0.5 rounded-full bg-elevated border border-main text-[10px] font-black text-sec tabular-nums">0</span>
-            <svg id="ann-chevron" class="w-3.5 h-3.5 text-sec transition-transform duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span id="teacher-ann-badge" class="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-crimson-soft border border-crimson/35 text-[10px] font-extrabold text-crimson">
-              ★ Öğretmen Yetkisi: Tüm duyuruları yönetebilirsin
-            </span>
-            <button id="btn-open-announcement" type="button" class="px-2.5 py-1.5 rounded-lg btn-crimson text-[11px] font-extrabold shadow-sm transition active:scale-95">
-              + Duyuru Ekle
-            </button>
-          </div>
-        </div>
-
-        <div id="ann-board-body" class="space-y-2">
-          <div id="ann-dept-filters" class="hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
-          <div id="announcements-list" class="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
-            <p class="text-xs text-sec py-1">Aktif duyuru yok. Kendi departmanınız adına duyuru yayınlayabilirsiniz.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ==================== KATEGORİ FİLTRE ÇUBUĞU ==================== -->
-    <div class="border-t border-subtle bg-app/90">
-      <div id="category-filter-bar" class="max-w-3xl mx-auto px-3 sm:px-4 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
-    </div>
-  </header>
-
-  <!-- ==================== ANA İÇERİK ==================== -->
-  <main class="flex-1 w-full max-w-3xl mx-auto px-3 sm:px-4 pt-4 pb-safe-nav">
-
-    <!-- ==================== 1. SEKME: MAÇLAR ==================== -->
-    <section id="tab-matches" class="space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div class="min-w-0">
-          <h2 class="text-sm font-extrabold text-main">Maç Takvimi</h2>
-          <p class="text-xs text-sec mt-0.5">Sıradaki maç geri sayımı ve canlı saha takibi.</p>
-        </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button id="btn-open-telegram-modal" class="hidden min-h-[40px] px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-400 font-extrabold text-xs flex items-center gap-1.5 transition active:scale-95" title="Otomatik Telegram Kanalı Bağlantısı (Sadece Öğretmen)">
-            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
-            </svg>
-            <span class="hidden sm:inline">Telegram Oto</span>
-          </button>
-          <button id="btn-open-match-modal" class="min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95">
-            <span class="text-base leading-none">+</span>
-            <span>Maç Ekle</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Sıradaki En Yakın Maç Kartı -->
-      <div id="countdown-card" class="rounded-2xl bg-surface border-2 border-main p-4 sm:p-5 transition-all">
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <span id="countdown-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-elevated text-sec">
-            SIRADAKİ EN YAKIN MAÇ
-          </span>
-          <button id="btn-toggle-sound" class="h-8 px-2.5 rounded-lg bg-elevated border border-main flex items-center gap-1.5 text-xs font-bold text-sec hover:text-main transition active:scale-95" title="5 dk kala sesli uyarı">
-            <svg id="icon-sound-on" class="w-4 h-4 text-emerald-500 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-            </svg>
-            <svg id="icon-sound-off" class="w-4 h-4 text-mut" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
-            </svg>
-            <span id="label-sound" class="hidden sm:inline">Uyarı Kapalı</span>
-          </button>
-        </div>
-        <div id="countdown-content" class="py-1 text-center">
-          <p class="text-sm text-sec">Bekleyen maç bulunmuyor.</p>
-        </div>
-      </div>
-
-      <!-- Canlı Telegram Yarışma Kanalı Akışı -->
-      <div id="telegram-feed-card" class="hidden rounded-2xl bg-surface border border-sky-500/35 p-3.5 space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <button id="btn-toggle-tg-feed" type="button" class="flex items-center gap-2 text-left min-w-0">
-            <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0"></span>
-            <span class="text-xs font-extrabold text-main truncate">Canlı Telegram Yarışma Akışı</span>
-            <span id="tg-feed-count" class="px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400 text-[10px] font-black tabular-nums">0</span>
-          </button>
-          <button id="btn-tg-settings-inline" type="button" class="text-[11px] font-bold text-sky-400 hover:underline shrink-0">Ayarlar</button>
-        </div>
-        <div id="telegram-feed-list" class="space-y-1.5 max-h-44 overflow-y-auto pr-0.5"></div>
-      </div>
-
-      <!-- Durum Filtreleri -->
-      <div class="flex items-center gap-1.5 bg-surface p-1 rounded-xl border border-main w-fit">
-        <button data-match-filter="all" class="match-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-elevated text-main transition">Tümü</button>
-        <button data-match-filter="upcoming" class="match-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-sec hover:text-main transition">Bekleyen</button>
-        <button data-match-filter="done" class="match-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-sec hover:text-main transition">Bitti</button>
-      </div>
-
-      <div id="matches-list" class="space-y-3"></div>
-    </section>
-
-    <!-- ==================== 2. SEKME: PİLLER ==================== -->
-    <section id="tab-batteries" class="hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div class="min-w-0">
-          <h2 class="text-sm font-extrabold text-main">Pil & Şarj Takibi</h2>
-          <p class="text-xs text-sec mt-0.5">LiPo / Li-Ion voltaj ve anlık şarj durumları.</p>
-        </div>
-        <button id="btn-open-battery-modal" class="shrink-0 min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span>
-          <span>Pil Ekle</span>
-        </button>
-      </div>
-
-      <div class="grid grid-cols-4 gap-2">
-        <div class="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-2.5 text-center">
-          <div id="bat-count-ready" class="text-xl font-black text-emerald-500 tabular-nums">0</div>
-          <div class="text-[10px] font-extrabold text-emerald-500 uppercase mt-0.5">Hazır</div>
-        </div>
-        <div class="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-2.5 text-center">
-          <div id="bat-count-charging" class="text-xl font-black text-amber-500 tabular-nums">0</div>
-          <div class="text-[10px] font-extrabold text-amber-500 uppercase mt-0.5">Şarjda</div>
-        </div>
-        <div class="rounded-2xl bg-zinc-500/15 border border-zinc-500/30 p-2.5 text-center">
-          <div id="bat-count-inrobot" class="text-xl font-black text-main tabular-nums">0</div>
-          <div class="text-[10px] font-extrabold text-sec uppercase mt-0.5">Robotta</div>
-        </div>
-        <div class="rounded-2xl bg-crimson-soft border border-crimson/40 p-2.5 text-center">
-          <div id="bat-count-empty" class="text-xl font-black text-crimson tabular-nums">0</div>
-          <div class="text-[10px] font-extrabold text-crimson uppercase mt-0.5">Boş</div>
-        </div>
-      </div>
-
-      <div id="batteries-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-    </section>
-
-    <!-- ==================== 3. SEKME: TAMİR ==================== -->
-    <section id="tab-repairs" class="hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div class="min-w-0">
-          <h2 class="text-sm font-extrabold text-main">Pit & Tamir Masası</h2>
-          <p class="text-xs text-sec mt-0.5">Öncelikli arıza kayıtları ve canlı onarım takibi.</p>
-        </div>
-        <button id="btn-open-repair-modal" class="shrink-0 min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span>
-          <span>Arıza Bildir</span>
-        </button>
-      </div>
-
-      <div class="flex items-center gap-1.5 bg-surface p-1 rounded-xl border border-main w-fit">
-        <button data-repair-filter="active" class="repair-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-elevated text-main transition">Açık / Tamirde</button>
-        <button data-repair-filter="resolved" class="repair-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-sec hover:text-main transition">Çözüldü</button>
-      </div>
-
-      <div id="repairs-list" class="space-y-3"></div>
-    </section>
-
-    <!-- ==================== 4. SEKME: KONTROL (TEKNİK MUAYENE) ==================== -->
-    <section id="tab-checklists" class="hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div class="min-w-0">
-          <h2 class="text-sm font-extrabold text-main">Maç Öncesi Teknik Muayene</h2>
-          <p class="text-xs text-sec mt-0.5">Kategori bazlı kontrol listesi ve hazırlık oranı.</p>
-        </div>
-        <button id="btn-open-check-modal" class="shrink-0 min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span>
-          <span>Madde Ekle</span>
-        </button>
-      </div>
-
-      <div class="rounded-2xl bg-surface border border-main p-4 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <span id="checklist-cat-label" class="text-xs font-extrabold text-main">Hazırlık Durumu</span>
-          <span id="checklist-percent" class="text-sm font-black text-crimson tabular-nums">0/0 Hazır</span>
-        </div>
-        <div class="w-full h-3 rounded-full bg-elevated overflow-hidden">
-          <div id="checklist-bar" class="h-full rounded-full transition-all duration-300" style="width: 0%; background-color: var(--accent-red);"></div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2 pt-1">
-          <button id="btn-load-default-checklist" class="px-3 py-2 rounded-xl bg-elevated hover:opacity-90 border border-main text-xs font-bold text-main transition active:scale-95">
-            Varsayılan Maddeleri Yükle
-          </button>
-          <button id="btn-reset-checklist" class="px-3 py-2 rounded-xl bg-crimson-soft border border-crimson/35 text-xs font-bold text-crimson transition active:scale-95">
-            Yeni Maç İçin Sıfırla
-          </button>
-        </div>
-      </div>
-
-      <div id="checklists-list" class="space-y-2.5"></div>
-    </section>
-
-    <!-- ==================== 5. SEKME: ENVANTER ("KİMDE?") ==================== -->
-    <section id="tab-inventory" class="hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div class="min-w-0">
-          <h2 class="text-sm font-extrabold text-main">Alet & Yedek Parça ("Kimde?")</h2>
-          <p class="text-xs text-sec mt-0.5">30+ kişilik ekipte ortak ekipman zimmet takibi.</p>
-        </div>
-        <button id="btn-open-inv-modal" class="shrink-0 min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span>
-          <span>Ekipman Ekle</span>
-        </button>
-      </div>
-
-      <div class="flex gap-2">
-        <input id="inv-search" type="text" placeholder="Alet, yedek parça veya kişi ara..." class="flex-1 px-3.5 py-2.5 rounded-xl bg-surface border border-main text-sm text-main placeholder-zinc-500 focus:outline-none focus:border-crimson" />
-      </div>
-
-      <div id="inventory-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-    </section>
-
-    <!-- ==================== 6. SEKME: RAKİPLER ==================== -->
-    <section id="tab-scouting" class="hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div class="min-w-0">
-          <h2 class="text-sm font-extrabold text-main">Rakip Analizi (Scouting)</h2>
-          <p class="text-xs text-sec mt-0.5">Tehlike puanı, güçlü/zayıf yönler ve stratejiler.</p>
-        </div>
-        <button id="btn-open-scout-modal" class="shrink-0 min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span>
-          <span>Rakip Ekle</span>
-        </button>
-      </div>
-
-      <input id="scout-search" type="text" placeholder="Rakip takım, robot veya strateji ara..." class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-main text-sm text-main placeholder-zinc-500 focus:outline-none focus:border-crimson" />
-
-      <div id="scouting-list" class="space-y-3"></div>
-    </section>
-
-  </main>
-
-  <!-- ==================== 6 SEKMELİ ALT NAVİGASYON ==================== -->
-  <nav class="fixed bottom-0 inset-x-0 z-30 bottom-nav-bar backdrop-blur-lg border-t border-main">
-    <div class="max-w-3xl mx-auto grid grid-cols-6 gap-0.5 px-1.5 py-1.5">
-      <button data-tab="matches" class="nav-btn min-h-[54px] flex flex-col items-center justify-center gap-1 rounded-xl transition active:scale-95">
-        <div class="relative">
-          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <span id="badge-matches" class="hidden absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-[#C11F28] animate-pulse"></span>
-        </div>
-        <span class="text-[10px] sm:text-[11px] font-extrabold truncate">Maçlar</span>
-      </button>
-
-      <button data-tab="batteries" class="nav-btn min-h-[54px] flex flex-col items-center justify-center gap-1 rounded-xl transition active:scale-95">
-        <div class="relative">
-          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-          <span id="badge-batteries" class="hidden absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-500 text-zinc-950 text-[9px] font-black flex items-center justify-center">0</span>
-        </div>
-        <span class="text-[10px] sm:text-[11px] font-extrabold truncate">Piller</span>
-      </button>
-
-      <button data-tab="repairs" class="nav-btn min-h-[54px] flex flex-col items-center justify-center gap-1 rounded-xl transition active:scale-95">
-        <div class="relative">
-          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-          </svg>
-          <span id="badge-repairs" class="hidden absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#C11F28] text-white text-[9px] font-black flex items-center justify-center">0</span>
-        </div>
-        <span class="text-[10px] sm:text-[11px] font-extrabold truncate">Tamir</span>
-      </button>
-
-      <button data-tab="checklists" class="nav-btn min-h-[54px] flex flex-col items-center justify-center gap-1 rounded-xl transition active:scale-95">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
-        <span class="text-[10px] sm:text-[11px] font-extrabold truncate">Kontrol</span>
-      </button>
-
-      <button data-tab="inventory" class="nav-btn min-h-[54px] flex flex-col items-center justify-center gap-1 rounded-xl transition active:scale-95">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-        </svg>
-        <span class="text-[10px] sm:text-[11px] font-extrabold truncate">Envanter</span>
-      </button>
-
-      <button data-tab="scouting" class="nav-btn min-h-[54px] flex flex-col items-center justify-center gap-1 rounded-xl transition active:scale-95">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.1">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-        </svg>
-        <span class="text-[10px] sm:text-[11px] font-extrabold truncate">Rakipler</span>
-      </button>
-    </div>
-  </nav>
-
-  <!-- 1. ROL VE DEPARTMAN SEÇİMİ MODALI (ÖĞRETMEN ŞİFRE KORUMALI) -->
-  <div id="modal-role" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="text-base font-black text-main">Profil ve Departman Seçimi</h3>
-          <p class="text-[11px] text-sec">Duyurular, tamirler ve ekipman zimmeti bu departmanla kaydedilir.</p>
-        </div>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-
-      <form id="form-role" class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1.5">Adınız Soyadınız (Önerilir)</label>
-          <input id="input-user-name" type="text" maxlength="28" placeholder="Ör. Ahmet Yılmaz veya Poyraz" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-crimson" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1.5">Departman / Rol Seçin</label>
-          <div id="role-options-grid" class="grid grid-cols-1 gap-1.5">
-            <!-- JS ile doldurulur -->
-          </div>
-        </div>
-
-        <!-- Öğretmen Şifre Alanı (Sadece Öğretmen seçildiğinde görünür) -->
-        <div id="teacher-password-box" class="hidden rounded-2xl bg-crimson-soft border border-crimson/40 p-3.5 space-y-2">
-          <label for="input-teacher-password" class="block text-xs font-extrabold text-crimson">
-            Öğretmen Şifresi Gerekli
-          </label>
-          <div class="relative">
-            <input id="input-teacher-password" type="password" autocomplete="off" placeholder="Öğretmen şifresini girin" class="w-full pl-3.5 pr-11 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-crimson" />
-            <button type="button" id="btn-toggle-teacher-pw" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-sec hover:text-main" title="Şifreyi Göster/Gizle">
-              <svg id="icon-pw-show" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-              </svg>
-              <svg id="icon-pw-hide" class="w-4 h-4 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-              </svg>
-            </button>
-          </div>
-          <p id="teacher-pw-error" class="hidden text-xs font-extrabold text-crimson">
-            Hatalı öğretmen şifresi! Giriş reddedildi.
-          </p>
-        </div>
-
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition active:scale-95">
-          Kimliği Kaydet
-        </button>
-
-        <div class="pt-2 border-t border-main">
-          <button type="button" id="btn-lock-app" class="w-full py-2.5 rounded-xl bg-elevated hover:opacity-90 border border-main text-xs font-bold text-sec hover:text-main transition active:scale-95">
-            Oturumu Kilitle (PIN Ekranına Dön)
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- 2. TEMA & LOGO MODALI -->
-  <div id="modal-theme" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Kurumsal Tema & Okul Logosu</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-
-      <div class="space-y-2">
-        <div class="text-xs font-extrabold text-sec uppercase tracking-wider">Görünüm Modu</div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <button type="button" data-set-theme="dark" class="theme-mode-btn p-3 rounded-xl border text-left transition active:scale-95">
-            <div class="flex items-center gap-1.5 mb-1">
-              <span class="w-3 h-3 rounded-full bg-[#0E0E11] border border-zinc-600"></span>
-              <span class="w-3 h-3 rounded-full bg-[#C11F28]"></span>
-            </div>
-            <div class="text-xs font-extrabold text-main">Koyu Antrasit</div>
-            <div class="text-[10px] text-sec">Pit & Gece Modu</div>
-          </button>
-          <button type="button" data-set-theme="light" class="theme-mode-btn p-3 rounded-xl border text-left transition active:scale-95">
-            <div class="flex items-center gap-1.5 mb-1">
-              <span class="w-3 h-3 rounded-full bg-white border border-zinc-300"></span>
-              <span class="w-3 h-3 rounded-full bg-[#C11F28]"></span>
-            </div>
-            <div class="text-xs font-extrabold text-main">Açık Kalkan</div>
-            <div class="text-[10px] text-sec">Aydınlık Salon</div>
-          </button>
-        </div>
-      </div>
-
-      <div class="space-y-2 pt-2 border-t border-main">
-        <div class="text-xs font-extrabold text-sec uppercase tracking-wider">Okul Logosu (Tüm Ekipte Canlı)</div>
-        <p class="text-[11px] text-sec">Varsayılan olarak ÖZEL KOSBİ Zülfü - Mevlüt Çelik MTAL kalkanı kullanılır. İsterseniz farklı bir PNG/JPG görsel yükleyebilirsiniz.</p>
-        <div class="flex items-center gap-2">
-          <label class="flex-1 py-2.5 px-3 rounded-xl btn-crimson text-xs font-extrabold text-center cursor-pointer transition active:scale-95">
-            Görsel Yükle
-            <input id="input-logo-file" type="file" accept="image/*" class="hidden" />
-          </label>
-          <button type="button" id="btn-reset-logo" class="py-2.5 px-3 rounded-xl bg-elevated border border-main text-xs font-bold text-main transition active:scale-95">
-            Varsayılana Dön
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 3. YENİ DEPARTMAN DUYURUSU MODALI -->
-  <div id="modal-announcement" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Yeni Departman Duyurusu</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <form id="form-announcement" class="space-y-3">
-        <div class="rounded-xl bg-input border border-main px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span class="text-xs font-bold text-sec">Yayınlayacak Departman:</span>
-          <span id="ann-modal-dept-badge" class="px-2 py-0.5 rounded-md bg-crimson-soft text-crimson text-xs font-extrabold">Pit Ekibi</span>
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Öncelik</label>
-          <select id="ann-level" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-            <option value="normal">Normal Duyuru</option>
-            <option value="urgent">Acil Çağrı (Kırmızı Uyarı)</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Duyuru Metni</label>
-          <textarea id="ann-text" rows="3" maxlength="180" placeholder="Ör. Sumo-1 5 dk sonra Dohyo 2'ye çağrılıyor!" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-crimson" required></textarea>
-        </div>
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition active:scale-95">
-          Duyuruyu Yayınla
-        </button>
-      </form>
-    </div>
-  </div>
-
-  <!-- 3B. YARDIM MODALI -->
-  <div id="modal-help" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl max-h-[88vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Kullanım Rehberi</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <div class="space-y-3 text-xs text-sec leading-relaxed">
-        <div class="rounded-xl bg-input border border-main p-3 space-y-1">
-          <div class="font-extrabold text-main">Departmanlar ve Duyurular</div>
-          <p>Sağ üstten adınızı ve departmanınızı seçin. Her departman kendi adına ayrı duyurular yayınlayabilir. Bir departman sadece kendi duyurusunu silebilir.</p>
-        </div>
-        <div class="rounded-xl bg-crimson-soft border border-crimson/35 p-3 space-y-1">
-          <div class="font-extrabold text-crimson">★ Öğretmen / Danışman Yetkisi</div>
-          <p class="text-main">Şifre doğrulamasıyla giriş yapan Öğretmen / Danışman hesapları özel kırmızı rozet alır ve tüm departmanların duyurularını yönetip silebilir.</p>
-        </div>
-        <div class="rounded-xl bg-input border border-main p-3 space-y-1">
-          <div class="font-extrabold text-main">6 Canlı Sekme</div>
-          <ul class="list-disc pl-4 space-y-0.5">
-            <li><strong class="text-main">Maçlar:</strong> Geri sayım, sesli uyarı, Telegram oto çekim ve fikstür.</li>
-            <li><strong class="text-main">Piller:</strong> Voltaj ve tek tık şarj durumu.</li>
-            <li><strong class="text-main">Tamir:</strong> Öncelikli arıza ve onarım takibi.</li>
-            <li><strong class="text-main">Kontrol:</strong> Kategori bazlı maç öncesi muayene.</li>
-            <li><strong class="text-main">Envanter:</strong> Ortak alet ve parça zimmeti ("Kimde?").</li>
-            <li><strong class="text-main">Rakipler:</strong> Rakip analizi ve strateji notları.</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 4. MAÇ EKLE MODALI -->
-  <div id="modal-match" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Yeni Maç Ekle</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <form id="form-match" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-          <select id="match-category" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-            <option value="Mega Futro">Mega Futro</option>
-            <option value="Hızlı Çizgi">Hızlı Çizgi</option>
-            <option value="Arazi">Arazi</option>
-            <option value="Sumo">Sumo</option>
-            <option value="Diğer">Diğer</option>
-          </select>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Robot Adı</label>
-            <input id="match-robot" type="text" placeholder="Ör. KOSBİ-Sumo1" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Saat (HH:MM)</label>
-            <input id="match-time" type="time" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Saha / Pist</label>
-            <input id="match-field" type="text" placeholder="Ör. Pist 2 / Dohyo 1" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Rakip (Opsiyonel)</label>
-            <input id="match-opponent" type="text" placeholder="Ör. İYTE-Bot" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Not</label>
-          <input id="match-notes" type="text" placeholder="Ör. Çeyrek final, 2. çıkış" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition">Maçı Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- 5. PİL EKLE MODALI -->
-  <div id="modal-battery" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Yeni Pil Ekle</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <form id="form-battery" class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Pil Kodu</label>
-            <input id="bat-code" type="text" placeholder="Ör. LIPO-3S-01" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="bat-category" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-              <option value="Mega Futro">Mega Futro</option>
-              <option value="Hızlı Çizgi">Hızlı Çizgi</option>
-              <option value="Arazi">Arazi</option>
-              <option value="Sumo">Sumo</option>
-              <option value="Diğer">Diğer</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Voltaj (V)</label>
-            <input id="bat-voltage" type="number" step="0.01" placeholder="12.60" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Durum</label>
-            <select id="bat-status" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-              <option value="ready">Hazır</option>
-              <option value="charging">Şarjda</option>
-              <option value="in_robot">Robotta</option>
-              <option value="empty">Boş</option>
-              <option value="faulty">Arızalı</option>
-            </select>
-          </div>
-        </div>
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition">Pili Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- 6. TAMİR / ARIZA MODALI -->
-  <div id="modal-repair" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Arıza Bildir</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <form id="form-repair" class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="rep-category" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-              <option value="Mega Futro">Mega Futro</option>
-              <option value="Hızlı Çizgi">Hızlı Çizgi</option>
-              <option value="Arazi">Arazi</option>
-              <option value="Sumo">Sumo</option>
-              <option value="Diğer">Diğer</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Öncelik</label>
-            <select id="rep-priority" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-              <option value="high">Acil / Kritik</option>
-              <option value="medium">Normal</option>
-              <option value="low">Düşük</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Robot Adı</label>
-          <input id="rep-robot" type="text" placeholder="Ör. Çizgi-2" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Arıza Açıklaması</label>
-          <textarea id="rep-desc" rows="3" placeholder="Ör. Sol motor kablosu koptu, havya lazım..." class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required></textarea>
-        </div>
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition">Arızayı Bildir</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- 7. KONTROL MADDESİ MODALI -->
-  <div id="modal-check" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Kontrol Maddesi Ekle</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <form id="form-check" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-          <select id="chk-category" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-            <option value="Mega Futro">Mega Futro</option>
-            <option value="Hızlı Çizgi">Hızlı Çizgi</option>
-            <option value="Arazi">Arazi</option>
-            <option value="Sumo">Sumo</option>
-            <option value="Diğer">Diğer</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Madde</label>
-          <input id="chk-text" type="text" placeholder="Ör. Başlatma/Durdurma modülü testi" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-        </div>
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition">Ekle</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- 8. ENVANTER EKLE MODALI -->
-  <div id="modal-inv" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Ekipman / Yedek Parça Ekle</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <form id="form-inv" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Ekipman Adı</label>
-          <input id="inv-name" type="text" placeholder="Ör. Havya İstasyonu #1" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Grup</label>
-          <select id="inv-group" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-            <option value="Alet">Alet</option>
-            <option value="Elektronik">Elektronik</option>
-            <option value="Yedek Parça">Yedek Parça</option>
-            <option value="Sarf Malzeme">Sarf Malzeme</option>
-          </select>
-        </div>
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition">Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- 9. RAKİP ANALİZİ MODALI -->
-  <div id="modal-scout" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 id="modal-scout-title" class="text-base font-black text-main">Rakip Analizi Ekle</h3>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-      <form id="form-scout" class="space-y-3">
-        <input type="hidden" id="scout-id" />
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="scout-category" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-              <option value="Mega Futro">Mega Futro</option>
-              <option value="Hızlı Çizgi">Hızlı Çizgi</option>
-              <option value="Arazi">Arazi</option>
-              <option value="Sumo">Sumo</option>
-              <option value="Diğer">Diğer</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Tehlike Puanı (1-5)</label>
-            <select id="scout-rating" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm font-bold text-main">
-              <option value="5">5 ★ Çok Güçlü</option>
-              <option value="4">4 ★ Güçlü</option>
-              <option value="3" selected>3 ★ Orta</option>
-              <option value="2">2 ★ Düşük</option>
-              <option value="1">1 ★ Zayıf</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Rakip Takım / Okul</label>
-            <input id="scout-team" type="text" placeholder="Ör. İYTE Robotics" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" required />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Robot Adı</label>
-            <input id="scout-robot" type="text" placeholder="Ör. Titan-X" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Güçlü Yönler</label>
-          <input id="scout-strengths" type="text" placeholder="Ör. Çok hızlı başlangıç, güçlü mıknatıs" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Zayıf Yönler</label>
-          <input id="scout-weaknesses" type="text" placeholder="Ör. Yan sensörü yok, virajda savruluyor" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Strateji / Notlar</label>
-          <textarea id="scout-notes" rows="2" placeholder="Ör. Yan açılış stratejisiyle başla..." class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></textarea>
-        </div>
-        <button type="submit" class="w-full py-3.5 rounded-xl btn-crimson font-extrabold text-sm transition">Analizi Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- 9B. OTOMATİK TELEGRAM BAĞLANTI MODALI (SADECE ÖĞRETMEN / ADMİN) -->
-  <div id="modal-telegram" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="w-full max-w-lg rounded-t-3xl sm:rounded-2xl bg-surface border-t sm:border border-main p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <div>
-          <span class="inline-flex items-center px-2 py-0.5 rounded bg-[#C11F28] text-white text-[9px] font-black uppercase mb-1">★ Öğretmen / Admin Paneli</span>
-          <h3 class="text-base font-black text-main">Çoklu Kategori Telegram Otomasyonu</h3>
-          <p class="text-[11px] text-sec">Her kategori için ayrı herkese açık Telegram kanalını girin; sistem hepsini tek kodla otomatik çeker.</p>
-        </div>
-        <button class="modal-close w-9 h-9 rounded-xl bg-elevated text-sec hover:text-main flex items-center justify-center">✕</button>
-      </div>
-
-      <div class="space-y-3">
-        <div class="space-y-2">
-          <div class="text-xs font-extrabold text-sec">Kategori Bazlı Telegram Kanalları (Boş bırakılanlar atlanır)</div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label class="block text-[11px] font-bold text-sec mb-1">Mega Futro Kanalı</label>
-              <input id="tg-ch-mega" data-tg-cat="Mega Futro" type="text" placeholder="Ör. kosbi_pit_test26" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-sec mb-1">Hızlı Çizgi Kanalı</label>
-              <input id="tg-ch-cizgi" data-tg-cat="Hızlı Çizgi" type="text" placeholder="Ör. iztech_cizgi" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-sec mb-1">Arazi Kanalı</label>
-              <input id="tg-ch-arazi" data-tg-cat="Arazi" type="text" placeholder="Ör. iztech_arazi" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-sec mb-1">Sumo Kanalı</label>
-              <input id="tg-ch-sumo" data-tg-cat="Sumo" type="text" placeholder="Ör. iztech_sumo" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
-            </div>
-            <div class="sm:col-span-2">
-              <label class="block text-[11px] font-bold text-sec mb-1">Diğer / Genel Kanal</label>
-              <input id="tg-ch-diger" data-tg-cat="Diğer" type="text" placeholder="Ör. iztech_genel (Opsiyonel)" class="tg-ch-input w-full px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Otomatik Maç Filtre Kelimeleri (Opsiyonel)</label>
-          <input id="tg-filter-input" type="text" placeholder="Ör. KOSBİ, KOSBI (boş bırakırsan saat içeren her mesajı ekler)" class="w-full px-3.5 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-sky-500" />
-        </div>
-
-        <div class="rounded-xl bg-input border border-main p-3 space-y-1 text-[11px] text-sec">
-          <div class="font-extrabold text-main">Google Apps Script Güncelleme:</div>
-          <p>Kanalları yazdıktan sonra aşağıdaki kodu kopyalayıp <strong class="text-main">script.google.com</strong> projenizdeki eski kodun üzerine yapıştırıp <strong class="text-main">Ctrl+S</strong> ile kaydedin.</p>
-        </div>
-
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold text-sec">Otomatik Üretilen Çoklu Kanal Kodu</span>
-            <button id="btn-copy-tg-script" type="button" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-white text-xs font-extrabold transition active:scale-95">
-              Kodu Kopyala
-            </button>
-          </div>
-          <textarea id="tg-script-output" readonly rows="6" class="w-full px-3 py-2 rounded-xl bg-input border border-main text-[11px] font-mono text-sec focus:outline-none"></textarea>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 10. ONAY MODALI -->
-  <div id="modal-confirm" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-xs rounded-2xl bg-surface border border-main p-5 space-y-4 shadow-2xl text-center">
-      <h3 id="confirm-title" class="text-sm font-extrabold text-main">Emin misiniz?</h3>
-      <p id="confirm-desc" class="text-xs text-sec">Bu işlem tüm takım ekranlarından anında güncellenir.</p>
-      <div class="grid grid-cols-2 gap-2.5">
-        <button id="confirm-cancel" class="py-2.5 rounded-xl bg-elevated text-xs font-bold text-main">Vazgeç</button>
-        <button id="confirm-ok" class="py-2.5 rounded-xl btn-crimson text-xs font-extrabold">Onayla</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- TOAST BİLDİRİM -->
-  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[110] pointer-events-none opacity-0 transition-all duration-300 px-4 py-2.5 rounded-xl bg-surface border border-main text-xs font-extrabold text-main shadow-2xl flex items-center gap-2">
-    <span id="toast-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
-    <span id="toast-text">Kaydedildi</span>
-  </div>
-
-  <!-- ==================== FIREBASE v10 & UYGULAMA MANTIĞI ==================== -->
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-    import {
-      getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot
-    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-    // --- TAKIM GİRİŞ PIN KODU (İstediğiniz zaman buradan değiştirebilirsiniz) ---
-    const TEAM_PIN = "352026";
-
-    // --- FIREBASE BAĞLANTISI (iztech-pit-takip) ---
-    const firebaseConfig = {
-      apiKey: "AIzaSyDqHDAEq1fI-UPv3Ud0EJtelJVFN-ZtGt8",
-      authDomain: "iztech-pit-takip.firebaseapp.com",
-      projectId: "iztech-pit-takip",
-      storageBucket: "iztech-pit-takip.firebasestorage.app",
-      messagingSenderId: "37227506941",
-      appId: "1:37227506941:web:3d4ca7cf92383d4f14a294"
-    };
-
-    const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app);
-
-    // --- DEPARTMANLAR & ROLLER (ÖĞRETMEN ŞİFRE KORUMALI) ---
-    const ROLES = [
-      {
-        id: 'ogretmen',
-        label: 'Öğretmen / Danışman',
-        short: 'Öğretmen',
-        special: true,
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path d="M12 14l9-5-9-5-9 5 9 5z"/><path d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z"/></svg>'
-      },
-      {
-        id: 'pit',
-        label: 'Pit Ekibi / Koordinasyon',
-        short: 'Pit Ekibi',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>'
-      },
-      {
-        id: 'mega_futro',
-        label: 'Mega Futro',
-        short: 'Mega Futro',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>'
-      },
-      {
-        id: 'hizli_cizgi',
-        label: 'Hızlı Çizgi',
-        short: 'Hızlı Çizgi',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>'
-      },
-      {
-        id: 'arazi',
-        label: 'Arazi',
-        short: 'Arazi',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8"/></svg>'
-      },
-      {
-        id: 'sumo',
-        label: 'Sumo',
-        short: 'Sumo',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>'
-      },
-      {
-        id: 'elektronik',
-        label: 'Elektronik & Yazılım',
-        short: 'Elektronik',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>'
-      },
-      {
-        id: 'mekanik',
-        label: 'Mekanik & Tasarım',
-        short: 'Mekanik',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/></svg>'
-      },
-      {
-        id: 'diger',
-        label: 'Diğer',
-        short: 'Diğer',
-        icon: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h.01M12 12h.01M19 12h.01M6 12a1 1 0 11-2 0 1 1 0 012 0zm7 0a1 1 0 11-2 0 1 1 0 012 0zm7 0a1 1 0 11-2 0 1 1 0 012 0z"/></svg>'
-      }
-    ];
-
-    const getRoleObj = (id) => ROLES.find(r => r.id === id) || ROLES[1];
-
-    const CATEGORIES = ['Tümü', 'Mega Futro', 'Hızlı Çizgi', 'Arazi', 'Sumo', 'Diğer'];
-
-    const DEFAULT_CHECKLISTS = {
-      'Mega Futro': [
-        'Pil voltajı & soket kilidi kontrolü',
-        'Ağırlık & boyut sınırı kontrolü',
-        'Motor & ESC ve kumanda failsafe testi',
-        'Tekerlek & şase vida sıkılığı'
-      ],
-      'Hızlı Çizgi': [
-        'Sensör kalibrasyonu (pist ışığına göre)',
-        'Tekerlek temizliği & tutunma kontrolü',
-        'PID profili ve türbin kontrolü',
-        'Pil voltajı & soket kilidi'
-      ],
-      'Arazi': [
-        'Süspansiyon & palet/tekerlek gerginliği',
-        'Kablo sabitleme ve şase sıkılığı',
-        'Pil voltajı & motor sıcaklık kontrolü'
-      ],
-      'Sumo': [
-        'Ağırlık (3kg) & boyut (20x20cm) sınırı',
-        'Başlatma/Durdurma modülü & 5 sn bekleme testi',
-        'Rakip & çizgi sensörü kalibrasyonu',
-        'Bıçak hizalaması ve yedek parça çantası'
-      ],
-      'Diğer': [
-        'Pil voltajı & genel güç kontrolü',
-        'Başlatma/Durdurma modülü testi',
-        'Yedek parça çantası hazır'
-      ]
-    };
-
-    const STARTER_TOOLS = [
-      { name: 'Havya', group: 'Elektronik' },
-      { name: 'Multimetre', group: 'Elektronik' },
-      { name: 'Alyan Seti', group: 'Alet' },
-      { name: 'LiPo Şarj Aleti', group: 'Elektronik' },
-      { name: 'Sıcak Silikon Tabancası', group: 'Alet' },
-      { name: 'Elektrik Bandı', group: 'Sarf Malzeme' },
-      { name: 'Pense / Yankeski', group: 'Alet' }
-    ];
-
-    // --- UYGULAMA DURUMU ---
-    const savedRole = localStorage.getItem('kosbi_user_role') || 'pit';
-    const savedTeacherVerified = localStorage.getItem('kosbi_teacher_verified') === 'true';
-    const initialRole = (savedRole === 'ogretmen' && savedTeacherVerified)
-      ? 'ogretmen'
-      : (ROLES.some(r => r.id === savedRole && r.id !== 'ogretmen') ? savedRole : 'pit');
-
-    const state = {
-      userName: localStorage.getItem('kosbi_user_name') || '',
-      userRole: initialRole,
-      isTeacherVerified: initialRole === 'ogretmen' && savedTeacherVerified,
-      theme: localStorage.getItem('kosbi_theme') || 'dark',
-      activeTab: 'matches',
-      selectedCategory: 'Tümü',
-      matchFilter: 'all',
-      repairFilter: 'active',
-      soundEnabled: false,
-      lastBeepSec: null,
-      customLogoDataUrl: null,
-      announcements: [],
-      annExpanded: true,
-      annFilter: 'all',
-      telegramFeed: [],
-      tgFeedExpanded: true,
-      matches: [],
-      batteries: [],
-      repairs: [],
-      checklists: [],
-      inventory: [],
-      scouting: []
-    };
-
-    // --- YARDIMCI FONKSİYONLAR ---
-    const esc = (str) => String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-
-    function getUserDisplay() {
-      const roleShort = getRoleObj(state.userRole).short;
-      return state.userName ? `${state.userName} (${roleShort})` : roleShort;
-    }
-
-    function roleBadgeHtml(roleIdOrLabel) {
-      if (!roleIdOrLabel) return '';
-      const isTeacher = roleIdOrLabel === 'ogretmen' || roleIdOrLabel === 'Öğretmen' || roleIdOrLabel === 'Öğretmen / Danışman';
-      if (isTeacher) {
-        return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#C11F28] text-white text-[10px] font-black uppercase tracking-wide">★ ÖĞRETMEN</span>`;
-      }
-      const roleObj = ROLES.find(r => r.id === roleIdOrLabel || r.label === roleIdOrLabel || r.short === roleIdOrLabel);
-      const text = roleObj ? roleObj.short : roleIdOrLabel;
-      return `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-elevated border border-main text-sec text-[10px] font-bold">${esc(text)}</span>`;
-    }
-
-    function catBadge(cat) {
-      const c = cat || 'Diğer';
-      const cls = c === 'Sumo' ? 'bg-crimson-soft text-crimson border-crimson/35'
-        : c === 'Arazi' ? 'bg-amber-500/15 text-amber-500 border-amber-500/35'
-        : 'bg-elevated text-sec border-main';
-      return `<span class="inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${cls}">${esc(c)}</span>`;
-    }
-
-    const matchCat = (item) => state.selectedCategory === 'Tümü' || (item.category || 'Diğer') === state.selectedCategory;
-
-    let toastTimer = null;
-    function showToast(msg, type = 'success') {
-      const el = document.getElementById('toast');
-      document.getElementById('toast-text').textContent = msg;
-      document.getElementById('toast-dot').className = 'w-2 h-2 rounded-full ' + (type === 'error' ? 'bg-[#C11F28]' : 'bg-emerald-500');
-      el.classList.remove('opacity-0');
-      el.classList.add('opacity-100');
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { el.classList.add('opacity-0'); el.classList.remove('opacity-100'); }, 2400);
-    }
-
-    let confirmCb = null;
-    function openConfirm(title, desc, cb) {
-      document.getElementById('confirm-title').textContent = title;
-      document.getElementById('confirm-desc').textContent = desc || 'Bu işlem tüm takım ekranlarından anında güncellenir.';
-      confirmCb = cb;
-      document.getElementById('modal-confirm').classList.remove('hidden');
-    }
-    document.getElementById('confirm-cancel').addEventListener('click', () => { document.getElementById('modal-confirm').classList.add('hidden'); confirmCb = null; });
-    document.getElementById('confirm-ok').addEventListener('click', () => {
-      document.getElementById('modal-confirm').classList.add('hidden');
-      if (confirmCb) confirmCb();
-      confirmCb = null;
-    });
-
-    function playBeep(freq = 880, dur = 0.2) {
-      if (!state.soundEnabled) return;
-      try {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        const ctx = new Ctx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime);
-        gain.gain.setValueAtTime(0.16, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + dur);
-      } catch (e) {}
-    }
-
-    function formatRelTime(ts) {
-      if (!ts) return 'az önce';
-      const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-      if (sec < 60) return 'az önce';
-      const min = Math.floor(sec / 60);
-      if (min < 60) return `${min} dk önce`;
-      return `${Math.floor(min / 60)} sa ${min % 60} dk önce`;
-    }
-
-    function timeToToday(hhmm) {
-      if (!hhmm || !hhmm.includes(':')) return null;
-      const [h, m] = hhmm.split(':').map(Number);
-      const d = new Date();
-      d.setHours(h, m, 0, 0);
-      return d;
-    }
-
-    // --- TEMA & LOGO ---
-    function applyTheme() {
-      document.documentElement.setAttribute('data-theme', state.theme);
-      document.getElementById('meta-theme-color').setAttribute('content', state.theme === 'dark' ? '#0E0E11' : '#F4F4F6');
-      localStorage.setItem('kosbi_theme', state.theme);
-      document.getElementById('icon-sun').classList.toggle('hidden', state.theme === 'light');
-      document.getElementById('icon-moon').classList.toggle('hidden', state.theme === 'dark');
-
-      document.querySelectorAll('.theme-mode-btn').forEach(btn => {
-        const active = btn.dataset.setTheme === state.theme;
-        btn.style.borderColor = active ? 'var(--accent-red)' : 'var(--border-main)';
-        btn.style.backgroundColor = active ? 'var(--accent-red-soft)' : 'var(--bg-input)';
-      });
-    }
-
-    function updateLogoDisplay() {
-      const img = document.getElementById('school-logo-img');
-      const svg = document.getElementById('school-logo-svg');
-      if (state.customLogoDataUrl) {
-        img.src = state.customLogoDataUrl;
-        img.classList.remove('hidden');
-        svg.classList.add('hidden');
-      } else {
-        img.classList.add('hidden');
-        svg.classList.remove('hidden');
-      }
-    }
-
-    document.getElementById('btn-quick-theme').addEventListener('click', () => {
-      state.theme = state.theme === 'dark' ? 'light' : 'dark';
-      applyTheme();
-    });
-
-    document.getElementById('btn-logo-trigger').addEventListener('click', () => {
-      document.getElementById('modal-theme').classList.remove('hidden');
-    });
-
-    document.querySelectorAll('.theme-mode-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.theme = btn.dataset.setTheme;
-        applyTheme();
-      });
-    });
-
-    document.getElementById('input-logo-file').addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = async () => {
-          const maxDim = 220;
-          let w = img.width, h = img.height;
-          if (w > maxDim || h > maxDim) {
-            if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
-            else { w = Math.round((w * maxDim) / h); h = maxDim; }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w; canvas.height = h;
-          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/png', 0.85);
-          try {
-            await setDoc(doc(db, 'pit_meta', 'branding'), { logoDataUrl: dataUrl, updatedAt: Date.now() }, { merge: true });
-            showToast('Özel okul logosu tüm ekipte güncellendi!');
-          } catch (err) {
-            showToast('Logo yükleme hatası: ' + err.code, 'error');
-          }
-        };
-        img.src = ev.target.result;
-      };
-      reader.readAsDataURL(file);
-      e.target.value = '';
-    });
-
-    document.getElementById('btn-reset-logo').addEventListener('click', async () => {
-      try {
-        await setDoc(doc(db, 'pit_meta', 'branding'), { logoDataUrl: null, updatedAt: Date.now() }, { merge: true });
-        showToast('Varsayılan KOSBİ kalkan logosuna dönüldü');
-      } catch (err) {
-        showToast('Hata: ' + err.code, 'error');
-      }
-    });
-
-    // --- ROL & PROFİL YÖNETİMİ ---
-    function isTeacherAdmin() {
-      return state.userRole === 'ogretmen' && state.isTeacherVerified;
-    }
-
-    function updateTeacherOnlyUI() {
-      const admin = isTeacherAdmin();
-      const tgBtn = document.getElementById('btn-open-telegram-modal');
-      if (tgBtn) tgBtn.classList.toggle('hidden', !admin);
-      renderTelegramFeed();
-    }
-
-    function updateHeaderRole() {
-      const roleObj = getRoleObj(state.userRole);
-      const btn = document.getElementById('btn-open-role');
-      document.getElementById('header-role-icon').innerHTML = roleObj.icon;
-      document.getElementById('header-role-label').textContent = state.userName ? `${state.userName} · ${roleObj.short}` : roleObj.short;
-
-      const teacherIndicator = document.getElementById('teacher-ann-badge');
-      if (teacherIndicator) {
-        teacherIndicator.classList.toggle('hidden', !isTeacherAdmin());
-        teacherIndicator.classList.toggle('sm:inline-flex', isTeacherAdmin());
-      }
-
-      if (roleObj.special && state.isTeacherVerified) {
-        btn.className = 'h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl bg-[#C11F28] text-white border border-[#9E1820] flex items-center gap-1.5 transition active:scale-95 max-w-[165px] sm:max-w-[220px] shadow-sm';
-        document.getElementById('header-role-icon').className = 'shrink-0 text-white';
-        document.getElementById('header-role-label').className = 'text-xs font-extrabold text-white truncate';
-      } else {
-        btn.className = 'h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl bg-surface hover:bg-elevated border border-main flex items-center gap-1.5 transition active:scale-95 max-w-[165px] sm:max-w-[220px]';
-        document.getElementById('header-role-icon').className = 'shrink-0 text-crimson';
-        document.getElementById('header-role-label').className = 'text-xs font-extrabold text-main truncate';
-      }
-      updateTeacherOnlyUI();
-    }
-
-    let tempSelectedRole = state.userRole;
-    function updateTeacherPwBox() {
-      const box = document.getElementById('teacher-password-box');
-      const errEl = document.getElementById('teacher-pw-error');
-      const needsPw = tempSelectedRole === 'ogretmen' && !state.isTeacherVerified;
-      box.classList.toggle('hidden', !needsPw);
-      errEl.classList.add('hidden');
-    }
-
-    function renderRoleOptions() {
-      const grid = document.getElementById('role-options-grid');
-      grid.innerHTML = ROLES.map(r => {
-        const selected = tempSelectedRole === r.id;
-        return `
-          <button type="button" data-pick-role="${r.id}" class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition active:scale-[0.99] ${
-            selected
-              ? 'bg-crimson-soft border-crimson text-main'
-              : 'bg-input border-main text-sec hover:text-main'
-          }">
-            <div class="flex items-center gap-2.5">
-              <span class="${r.special || selected ? 'text-crimson' : 'text-sec'}">${r.icon}</span>
-              <span class="text-xs font-extrabold ${selected ? 'text-main' : ''}">${r.label}</span>
-            </div>
-            ${r.special ? '<span class="px-1.5 py-0.5 rounded bg-[#C11F28] text-white text-[9px] font-black uppercase">Şifreli</span>' : ''}
-          </button>
-        `;
-      }).join('');
-
-      grid.querySelectorAll('[data-pick-role]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          tempSelectedRole = btn.dataset.pickRole;
-          renderRoleOptions();
-          updateTeacherPwBox();
-        });
-      });
-    }
-
-    document.getElementById('btn-toggle-teacher-pw').addEventListener('click', () => {
-      const inp = document.getElementById('input-teacher-password');
-      const isHidden = inp.type === 'password';
-      inp.type = isHidden ? 'text' : 'password';
-      document.getElementById('icon-pw-show').classList.toggle('hidden', isHidden);
-      document.getElementById('icon-pw-hide').classList.toggle('hidden', !isHidden);
-    });
-
-    document.getElementById('btn-open-role').addEventListener('click', () => {
-      tempSelectedRole = state.userRole;
-      document.getElementById('input-user-name').value = state.userName;
-      document.getElementById('input-teacher-password').value = '';
-      document.getElementById('input-teacher-password').type = 'password';
-      document.getElementById('icon-pw-show').classList.remove('hidden');
-      document.getElementById('icon-pw-hide').classList.add('hidden');
-      renderRoleOptions();
-      updateTeacherPwBox();
-      document.getElementById('modal-role').classList.remove('hidden');
-    });
-
-    document.getElementById('btn-lock-app').addEventListener('click', () => {
-      localStorage.removeItem('kosbi_verified_pin');
-      location.reload();
-    });
-
-    document.getElementById('btn-open-help').addEventListener('click', () => {
-      document.getElementById('modal-help').classList.remove('hidden');
-    });
-
-    document.getElementById('form-role').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const errEl = document.getElementById('teacher-pw-error');
-
-      if (tempSelectedRole === 'ogretmen') {
-        if (!state.isTeacherVerified) {
-          const entered = document.getElementById('input-teacher-password').value.trim();
-          if (entered !== 'KOSBİ2026' && entered !== 'KOSBI2026') {
-            errEl.classList.remove('hidden');
-            showToast('Hatalı öğretmen şifresi!', 'error');
-            return;
-          }
-          state.isTeacherVerified = true;
-          localStorage.setItem('kosbi_teacher_verified', 'true');
-        }
-      } else {
-        state.isTeacherVerified = false;
-        localStorage.removeItem('kosbi_teacher_verified');
-      }
-
-      state.userName = document.getElementById('input-user-name').value.trim();
-      state.userRole = tempSelectedRole;
-      localStorage.setItem('kosbi_user_name', state.userName);
-      localStorage.setItem('kosbi_user_role', state.userRole);
-      updateHeaderRole();
-      renderAnnouncements();
-      document.getElementById('modal-role').classList.add('hidden');
-      showToast(state.isTeacherVerified ? 'Öğretmen yetkisi doğrulandı!' : `Kimlik güncellendi: ${getUserDisplay()}`);
-    });
-
-    // --- FIRESTORE BAĞLANTI & DİNLEYİCİLER ---
-    function setSyncStatus(status, text) {
-      const dot = document.getElementById('sync-dot');
-      document.getElementById('sync-text').textContent = text;
-      dot.className = 'w-1.5 h-1.5 rounded-full ' + (
-        status === 'online' ? 'bg-emerald-500 animate-pulse' :
-        status === 'loading' ? 'bg-amber-400 animate-pulse' : 'bg-[#C11F28]'
-      );
-    }
-
-    function startListeners() {
-      setSyncStatus('loading', 'Bağlanıyor');
-      const onErr = (err) => {
-        console.error('Firestore Error:', err);
-        setSyncStatus('error', 'Çevrimdışı');
-      };
-
-      onSnapshot(doc(db, 'pit_meta', 'branding'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.customLogoDataUrl = snap.exists() ? (snap.data().logoDataUrl || null) : null;
-        updateLogoDisplay();
-      }, onErr);
-
-      onSnapshot(collection(db, 'announcements'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.announcements = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderAnnouncements();
-      }, onErr);
-
-      onSnapshot(collection(db, 'telegram_feed'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.telegramFeed = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderTelegramFeed();
-      }, onErr);
-
-      onSnapshot(collection(db, 'matches'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.matches = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderMatches();
-      }, onErr);
-
-      onSnapshot(collection(db, 'batteries'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.batteries = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderBatteries();
-      }, onErr);
-
-      onSnapshot(collection(db, 'repairs'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.repairs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderRepairs();
-      }, onErr);
-
-      onSnapshot(collection(db, 'checklists'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.checklists = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderChecklists();
-      }, onErr);
-
-      onSnapshot(collection(db, 'inventory'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.inventory = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderInventory();
-      }, onErr);
-
-      onSnapshot(collection(db, 'scouting'), (snap) => {
-        setSyncStatus('online', 'Canlı');
-        state.scouting = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderScouting();
-      }, onErr);
-    }
-
-    // --- ÇOKLU DEPARTMAN CANLI DUYURULARI ---
-    function canDeleteAnnouncement(ann) {
-      if (state.userRole === 'ogretmen' && state.isTeacherVerified) return true;
-      return ann.department === state.userRole;
-    }
-
-    document.getElementById('btn-toggle-ann-board').addEventListener('click', () => {
-      state.annExpanded = !state.annExpanded;
-      document.getElementById('ann-board-body').classList.toggle('hidden', !state.annExpanded);
-      document.getElementById('ann-chevron').style.transform = state.annExpanded ? 'rotate(0deg)' : 'rotate(-90deg)';
-    });
-
-    function renderAnnouncements() {
-      const listEl = document.getElementById('announcements-list');
-      const countBadge = document.getElementById('ann-count-badge');
-      const filtersEl = document.getElementById('ann-dept-filters');
-
-      const sorted = [...state.announcements].sort((a, b) => {
-        if (Boolean(b.urgent) !== Boolean(a.urgent)) return b.urgent ? 1 : -1;
-        return (b.createdAt || 0) - (a.createdAt || 0);
-      });
-
-      countBadge.textContent = sorted.length;
-
-      const activeDepts = [...new Set(sorted.map(a => a.department).filter(Boolean))];
-      if (activeDepts.length > 1) {
-        filtersEl.classList.remove('hidden');
-        const filterButtons = [
-          { id: 'all', label: `Tümü (${sorted.length})` },
-          ...activeDepts.map(dId => ({
-            id: dId,
-            label: getRoleObj(dId).short
-          }))
-        ];
-        if (state.annFilter !== 'all' && !activeDepts.includes(state.annFilter)) {
-          state.annFilter = 'all';
-        }
-        filtersEl.innerHTML = filterButtons.map(f => {
-          const active = state.annFilter === f.id;
-          return `<button type="button" data-ann-filter="${f.id}" class="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition ${
-            active ? 'btn-crimson border-transparent' : 'bg-elevated text-sec border-main hover:text-main'
-          }">${esc(f.label)}</button>`;
-        }).join('');
-
-        filtersEl.querySelectorAll('[data-ann-filter]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            state.annFilter = btn.dataset.annFilter;
-            renderAnnouncements();
-          });
-        });
-      } else {
-        state.annFilter = 'all';
-        filtersEl.classList.add('hidden');
-      }
-
-      const visible = state.annFilter === 'all' ? sorted : sorted.filter(a => a.department === state.annFilter);
-
-      if (visible.length === 0) {
-        listEl.innerHTML = `<p class="text-xs text-sec py-1">Aktif duyuru yok. Kendi departmanınız adına duyuru yayınlayabilirsiniz.</p>`;
-        return;
-      }
-
-      listEl.innerHTML = visible.map(ann => {
-        const isUrgent = Boolean(ann.urgent);
-        const allowDelete = canDeleteAnnouncement(ann);
-        return `
-          <div class="rounded-xl p-2.5 border flex items-start justify-between gap-2.5 ${
-            isUrgent ? 'bg-crimson-soft border-[#C11F28] animate-urgent' : 'bg-input border-main'
-          }">
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                ${isUrgent ? '<span class="px-1.5 py-0.5 rounded bg-[#C11F28] text-white text-[9px] font-black uppercase">ACİL</span>' : ''}
-                ${roleBadgeHtml(ann.isTeacher ? 'ogretmen' : (ann.department || ann.departmentLabel))}
-                <span class="text-[10px] text-sec font-semibold">${esc(ann.author || '')} • ${formatRelTime(ann.createdAt)}</span>
-              </div>
-              <p class="text-xs font-bold text-main leading-snug break-words">${esc(ann.text)}</p>
-            </div>
-            ${allowDelete
-              ? `<button type="button" data-del-ann="${ann.id}" class="shrink-0 w-7 h-7 rounded-lg bg-elevated hover:bg-[#C11F28] text-sec hover:text-white flex items-center justify-center transition" title="Duyuruyu Sil">
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                </button>`
-              : `<span class="shrink-0 w-7 h-7 rounded-lg bg-elevated/50 text-mut flex items-center justify-center" title="Sadece kendi departmanı veya Öğretmen silebilir">
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                  </svg>
-                </span>`
-            }
-          </div>
-        `;
-      }).join('');
-
-      listEl.querySelectorAll('[data-del-ann]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const target = state.announcements.find(a => a.id === btn.dataset.delAnn);
-          if (!target || !canDeleteAnnouncement(target)) {
-            showToast('Bu duyuruyu sadece kendi departmanı veya Öğretmen silebilir!', 'error');
-            return;
-          }
-          openConfirm('Duyuru silinsin mi?', `${target.departmentLabel || 'Departman'} duyurusu tüm ekranlardan kaldırılacak.`, async () => {
-            try {
-              await deleteDoc(doc(db, 'announcements', target.id));
-              showToast('Duyuru silindi');
-            } catch (err) {
-              showToast('Hata: ' + err.code, 'error');
-            }
-          });
-        });
-      });
-    }
-
-    document.getElementById('btn-open-announcement').addEventListener('click', () => {
-      const roleObj = getRoleObj(state.userRole);
-      document.getElementById('ann-modal-dept-badge').textContent = roleObj.label;
-      document.getElementById('ann-text').value = '';
-      document.getElementById('ann-level').value = 'normal';
-      document.getElementById('modal-announcement').classList.remove('hidden');
-    });
-
-    document.getElementById('form-announcement').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const roleObj = getRoleObj(state.userRole);
-      try {
-        await addDoc(collection(db, 'announcements'), {
-          text: document.getElementById('ann-text').value.trim(),
-          department: state.userRole,
-          departmentLabel: roleObj.label,
-          author: state.userName || roleObj.short,
-          isTeacher: state.userRole === 'ogretmen' && state.isTeacherVerified,
-          urgent: document.getElementById('ann-level').value === 'urgent',
-          createdAt: Date.now()
-        });
-        document.getElementById('modal-announcement').classList.add('hidden');
-        showToast(`${roleObj.short} duyurusu yayınlandı`);
-      } catch (err) {
-        showToast('Hata: ' + err.code, 'error');
-      }
-    });
-
-    // --- KATEGORİ & NAVİGASYON ---
-    function renderCategoryBar() {
-      const bar = document.getElementById('category-filter-bar');
-      bar.innerHTML = CATEGORIES.map(cat => {
-        const active = state.selectedCategory === cat;
-        return `<button data-cat="${cat}" class="cat-btn shrink-0 px-3 py-1.5 rounded-full text-xs font-extrabold border transition active:scale-95 ${
-          active ? 'btn-crimson border-transparent shadow-sm' : 'bg-surface text-sec border-main hover:text-main'
-        }">${cat}</button>`;
-      }).join('');
-
-      bar.querySelectorAll('.cat-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          state.selectedCategory = btn.dataset.cat;
-          renderCategoryBar();
-          renderAll();
-        });
-      });
-    }
-
-    function updateNavStyles() {
-      document.querySelectorAll('.nav-btn').forEach(btn => {
-        const active = btn.dataset.tab === state.activeTab;
-        btn.style.backgroundColor = active ? 'var(--accent-red-soft)' : 'transparent';
-        btn.style.color = active ? 'var(--accent-red)' : 'var(--text-secondary)';
-      });
-    }
-
-    document.querySelectorAll('.nav-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.activeTab = btn.dataset.tab;
-        ['matches', 'batteries', 'repairs', 'checklists', 'inventory', 'scouting'].forEach(t => {
-          document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== state.activeTab);
-        });
-        updateNavStyles();
-      });
-    });
-
-    document.querySelectorAll('.modal-close').forEach(btn => {
-      btn.addEventListener('click', () => btn.closest('.fixed').classList.add('hidden'));
-    });
-
-    // ==================== 1. MAÇLAR & OTOMATİK TELEGRAM ====================
-    function cleanChannelName(raw) {
-      return (raw || '').trim()
-        .replace(/^https?:\/\/(t\.me|telegram\.me)\/(s\/)?/i, '')
-        .replace(/^@/, '')
-        .replace(/\/.*$/, '')
-        .trim();
-    }
-
-    function getSavedTgChannels() {
-      try {
-        const parsed = JSON.parse(localStorage.getItem('kosbi_tg_channels') || '{}');
-        if (Object.keys(parsed).length === 0) {
-          const legacy = localStorage.getItem('kosbi_tg_channel') || '';
-          if (legacy) parsed['Mega Futro'] = legacy;
-        }
-        return parsed;
-      } catch { return {}; }
-    }
-
-    function buildTelegramAppsScript() {
-      const channelsList = [];
-      document.querySelectorAll('.tg-ch-input').forEach(inp => {
-        const ch = cleanChannelName(inp.value);
-        if (ch) channelsList.push({ kategori: inp.dataset.tgCat, kanal: ch });
-      });
-
-      const rawFilters = document.getElementById('tg-filter-input').value.trim();
-      const filtersArr = rawFilters
-        ? rawFilters.split(',').map(s => s.trim()).filter(Boolean)
-        : [];
-
-      return `// KOSBİ MTAL - Çoklu Kategori Otomatik Telegram -> Firebase Köprüsü
-// 1) script.google.com -> Projenize yapıştırıp kaydedin (Ctrl+S).
-// 2) Çalıştır'a basıp test edin (Tetikleyici: Her 1 dakikada bir).
-
-const TELEGRAM_KANALLARI = ${JSON.stringify(channelsList, null, 2)};
-const FILTRE_KELIMELERI = ${JSON.stringify(filtersArr)};
-const FIREBASE_PROJECT_ID = "${firebaseConfig.projectId}";
-const FIREBASE_API_KEY = "${firebaseConfig.apiKey}";
-
-function temizleTakimAdi(str) {
-  return String(str || "")
-    .replace(/\\b(SAAT|SAHA|DOHYO|P[İI]ST|R[İI]NG|ARENA|HAZIR|OLUN)\\b[\\s\\S]*/i, "")
-    .replace(/\\b([01]?\\d|2[0-3])[:.]([0-5]\\d)\\b[\\s\\S]*/i, "")
-    .replace(/[\\-–—:|]+$/, "")
-    .trim();
-}
-
-function ayiklaTakimlar(metin) {
-  const ilkSatir = String(metin || "").split("\\n")[0].trim();
-  const vsMatch = ilkSatir.match(/^(.+?)\\s+(?:vs\\.?|v\\.?|x)\\s+(.+)$/i);
-  if (vsMatch) {
-    let t1 = temizleTakimAdi(vsMatch[1]);
-    let t2 = temizleTakimAdi(vsMatch[2]);
-    // KOSBİ takımı sağdaysa otomatik sola al
-    if (/kosb[iİı]/i.test(t2) && !/kosb[iİı]/i.test(t1)) {
-      const tmp = t1; t1 = t2; t2 = tmp;
-    }
-    return { robotName: t1 || ilkSatir.slice(0, 40), opponent: t2 };
-  }
-  return { robotName: temizleTakimAdi(ilkSatir) || ilkSatir.slice(0, 40), opponent: "" };
-}
-
-function telegramKontrolEt() {
-  const props = PropertiesService.getScriptProperties();
-
-  TELEGRAM_KANALLARI.forEach(item => {
-    const kanal = item.kanal;
-    const kategori = item.kategori || "Diğer";
-    if (!kanal) return;
-
-    const url = "https://t.me/s/" + kanal;
-    const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText("UTF-8");
-    const propKey = "LAST_TG_MSG_ID_" + kanal;
-    let lastId = Number(props.getProperty(propKey) || "0");
-
-    const blocks = html.split("tgme_widget_message_wrap").slice(1);
-    const parsed = [];
-
-    blocks.forEach(block => {
-      const idMatch = block.match(/data-post="[^"\\/]+\\/(\\d+)"/);
-      const textMatch = block.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\\s\\S]*?)<\\/div>/);
-      if (!idMatch || !textMatch) return;
-      const msgId = Number(idMatch[1]);
-      const text = textMatch[1]
-        .replace(/<br\\s*\\/?>/gi, "\\n")
-        .replace(/<[^>]+>/g, "")
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&nbsp;/g, " ")
-        .trim();
-      if (text) parsed.push({ msgId, text });
-    });
-
-    if (parsed.length === 0) return;
-    const targets = lastId === 0 ? parsed.slice(-5) : parsed.filter(m => m.msgId > lastId);
-
-    targets.forEach(m => {
-      const nowMs = String(Date.now());
-      const docKey = "tg_" + kanal + "_" + m.msgId;
-
-      firestoreYaz("telegram_feed", docKey, {
-        text: { stringValue: m.text },
-        channel: { stringValue: kanal },
-        category: { stringValue: kategori },
-        msgId: { integerValue: String(m.msgId) },
-        createdAt: { integerValue: nowMs }
-      });
-
-      const timeMatch = m.text.match(/\\b([01]?\\d|2[0-3])[:.]([0-5]\\d)\\b/);
-      const lowerText = m.text.toLowerCase();
-      const filterOk = FILTRE_KELIMELERI.length === 0 || FILTRE_KELIMELERI.some(k => lowerText.includes(k.toLowerCase()));
-
-      if (timeMatch && filterOk) {
-        const matchTime = timeMatch[1].padStart(2, "0") + ":" + timeMatch[2];
-        const fieldMatch = m.text.match(/(dohyo|pist|saha|ring|arena)\\s*[:#-]?\\s*[a-z0-9]+/i);
-        const field = fieldMatch ? fieldMatch[0].toUpperCase() : "SAHA";
-        const teams = ayiklaTakimlar(m.text);
-
-        firestoreYaz("matches", docKey, {
-          category: { stringValue: kategori },
-          robotName: { stringValue: teams.robotName },
-          matchTime: { stringValue: matchTime },
-          field: { stringValue: field },
-          opponent: { stringValue: teams.opponent },
-          notes: { stringValue: "" },
-          status: { stringValue: "upcoming" },
-          source: { stringValue: "telegram" },
-          createdAt: { integerValue: nowMs }
-        });
-      }
-
-      if (m.msgId > lastId) lastId = m.msgId;
-    });
-
-    props.setProperty(propKey, String(lastId));
-  });
-}
-
-function firestoreYaz(koleksiyon, docId, fields) {
-  const endpoint = "https://firestore.googleapis.com/v1/projects/" + FIREBASE_PROJECT_ID +
-    "/databases/(default)/documents/" + koleksiyon + "/" + docId + "?key=" + FIREBASE_API_KEY;
-  UrlFetchApp.fetch(endpoint, {
-    method: "patch",
-    contentType: "application/json",
-    payload: JSON.stringify({ fields: fields }),
-    muteHttpExceptions: true
-  });
-}`;
-    }
-
-    function openTelegramModal() {
-      if (!isTeacherAdmin()) {
-        showToast('Telegram ayarları sadece Öğretmen yetkisine açıktır!', 'error');
-        return;
-      }
-      const saved = getSavedTgChannels();
-      document.querySelectorAll('.tg-ch-input').forEach(inp => {
-        inp.value = saved[inp.dataset.tgCat] || '';
-      });
-      document.getElementById('tg-filter-input').value = localStorage.getItem('kosbi_tg_filter') ?? 'KOSBİ, KOSBI';
-      document.getElementById('tg-script-output').value = buildTelegramAppsScript();
-      document.getElementById('modal-telegram').classList.remove('hidden');
-    }
-
-    document.getElementById('btn-open-telegram-modal').addEventListener('click', openTelegramModal);
-    document.getElementById('btn-tg-settings-inline').addEventListener('click', openTelegramModal);
-
-    document.querySelectorAll('.tg-ch-input').forEach(inp => {
-      inp.addEventListener('input', () => {
-        const saved = {};
-        document.querySelectorAll('.tg-ch-input').forEach(el => {
-          saved[el.dataset.tgCat] = el.value.trim();
-        });
-        localStorage.setItem('kosbi_tg_channels', JSON.stringify(saved));
-        document.getElementById('tg-script-output').value = buildTelegramAppsScript();
-      });
-    });
-
-    document.getElementById('tg-filter-input').addEventListener('input', () => {
-      localStorage.setItem('kosbi_tg_filter', document.getElementById('tg-filter-input').value);
-      document.getElementById('tg-script-output').value = buildTelegramAppsScript();
-    });
-
-    document.getElementById('btn-copy-tg-script').addEventListener('click', async () => {
-      const code = document.getElementById('tg-script-output').value;
-      try {
-        await navigator.clipboard.writeText(code);
-        showToast('Çoklu kategori Apps Script kodu kopyalandı!');
-      } catch {
-        document.getElementById('tg-script-output').select();
-        document.execCommand('copy');
-        showToast('Kod kopyalandı!');
-      }
-    });
-
-    document.getElementById('btn-toggle-tg-feed').addEventListener('click', () => {
-      state.tgFeedExpanded = !state.tgFeedExpanded;
-      document.getElementById('telegram-feed-list').classList.toggle('hidden', !state.tgFeedExpanded);
-    });
-
-    function renderTelegramFeed() {
-      const card = document.getElementById('telegram-feed-card');
-      const listEl = document.getElementById('telegram-feed-list');
-      const countEl = document.getElementById('tg-feed-count');
-      // Sadece Öğretmen (Admin) panelinde görünür
-      if (!isTeacherAdmin()) {
-        card.classList.add('hidden');
-        return;
-      }
-      const sorted = [...state.telegramFeed].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 12);
-
-      card.classList.toggle('hidden', sorted.length === 0);
-      countEl.textContent = sorted.length;
-      if (sorted.length === 0) return;
-
-      listEl.innerHTML = sorted.map(msg => `
-        <div class="rounded-xl bg-input border border-subtle p-2.5 space-y-1">
-          <div class="flex items-center justify-between gap-2 text-[10px] text-mut">
-            <span class="font-extrabold text-sky-400">${msg.category ? esc(msg.category) + ' · ' : ''}@${esc(msg.channel || 'telegram')}</span>
-            <span>${formatRelTime(msg.createdAt)}</span>
-          </div>
-          <p class="text-xs text-main whitespace-pre-line leading-snug break-words">${esc(msg.text)}</p>
-        </div>
-      `).join('');
-    }
-
-    document.getElementById('btn-toggle-sound').addEventListener('click', () => {
-      state.soundEnabled = !state.soundEnabled;
-      document.getElementById('icon-sound-on').classList.toggle('hidden', !state.soundEnabled);
-      document.getElementById('icon-sound-off').classList.toggle('hidden', state.soundEnabled);
-      document.getElementById('label-sound').textContent = state.soundEnabled ? 'Uyarı Açık' : 'Uyarı Kapalı';
-      if (state.soundEnabled) { playBeep(760, 0.12); showToast('Sesli uyarı açıldı'); }
-      else showToast('Sesli uyarı kapatıldı');
-    });
-
-    document.querySelectorAll('.match-filter-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.matchFilter = btn.dataset.matchFilter;
-        document.querySelectorAll('.match-filter-btn').forEach(b => {
-          const act = b.dataset.matchFilter === state.matchFilter;
-          b.className = 'match-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition ' + (act ? 'bg-elevated text-main' : 'text-sec hover:text-main');
-        });
-        renderMatches();
-      });
-    });
-
-    document.getElementById('btn-open-match-modal').addEventListener('click', () => {
-      document.getElementById('form-match').reset();
-      if (state.selectedCategory !== 'Tümü') document.getElementById('match-category').value = state.selectedCategory;
-      const d = new Date(Date.now() + 15 * 60000);
-      document.getElementById('match-time').value = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      document.getElementById('modal-match').classList.remove('hidden');
-    });
-
-    document.getElementById('form-match').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await addDoc(collection(db, 'matches'), {
-          category: document.getElementById('match-category').value,
-          robotName: document.getElementById('match-robot').value.trim(),
-          matchTime: document.getElementById('match-time').value,
-          field: document.getElementById('match-field').value.trim(),
-          opponent: document.getElementById('match-opponent').value.trim(),
-          notes: document.getElementById('match-notes').value.trim(),
-          status: 'upcoming',
-          createdAt: Date.now()
-        });
-        document.getElementById('modal-match').classList.add('hidden');
-        showToast('Maç eklendi');
-      } catch (err) { showToast('Hata: ' + err.code, 'error'); }
-    });
-
-    function isMatchDone(m) {
-      return m.status === 'done' || m.status === 'finished' || m.status === 'Galibiyet' || m.status === 'Mağlubiyet';
-    }
-
-    function cleanTeamPiece(str) {
-      return String(str || '')
-        .replace(/\b(SAAT|SAHA|DOHYO|P[İI]ST|R[İI]NG|ARENA|HAZIR|OLUN)\b[\s\S]*/i, '')
-        .replace(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b[\s\S]*/i, '')
-        .replace(/[\-–—:|]+$/, '')
-        .trim();
-    }
-
-    function extractCleanTeams(m) {
-      const rawRobot = String(m.robotName || m.robot || m.ourTeam || '').trim();
-      const rawOpp = String(m.opponent || '').trim();
-      if (rawOpp) {
-        let t1 = cleanTeamPiece(rawRobot) || rawRobot;
-        let t2 = cleanTeamPiece(rawOpp) || rawOpp;
-        if (/kosb[iİı]/i.test(t2) && !/kosb[iİı]/i.test(t1)) [t1, t2] = [t2, t1];
-        return { team1: t1, team2: t2 };
-      }
-      const vsMatch = rawRobot.match(/^(.+?)\s+(?:vs\.?|v\.?|x)\s+(.+)$/i);
-      if (vsMatch) {
-        let t1 = cleanTeamPiece(vsMatch[1]) || vsMatch[1].trim();
-        let t2 = cleanTeamPiece(vsMatch[2]) || vsMatch[2].trim();
-        if (/kosb[iİı]/i.test(t2) && !/kosb[iİı]/i.test(t1)) [t1, t2] = [t2, t1];
-        return { team1: t1, team2: t2 };
-      }
-      return { team1: cleanTeamPiece(rawRobot) || rawRobot, team2: '' };
-    }
-
-    function renderCountdown() {
-      const card = document.getElementById('countdown-card');
-      const badge = document.getElementById('countdown-badge');
-      const content = document.getElementById('countdown-content');
-      const navBadge = document.getElementById('badge-matches');
-
-      const now = Date.now();
-      const upcomingAll = state.matches
-        .filter(m => !isMatchDone(m))
-        .map(m => ({ ...m, dt: timeToToday(m.matchTime || m.time) }))
-        .filter(m => m.dt)
-        .sort((a, b) => a.dt - b.dt);
-
-      navBadge.classList.toggle('hidden', !upcomingAll.some(m => (m.dt.getTime() - now) <= 300000));
-
-      const filtered = upcomingAll.filter(matchCat);
-      if (filtered.length === 0) {
-        card.className = 'rounded-2xl bg-surface border-2 border-main p-4 sm:p-5 transition-all';
-        badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-elevated text-sec';
-        badge.textContent = 'SIRADAKİ EN YAKIN MAÇ';
-        content.innerHTML = `<p class="text-sm text-sec py-2">Bekleyen maç yok. <strong class="text-main">+ Maç Ekle</strong> ile fikstürü girebilirsiniz.</p>`;
-        return;
-      }
-
-      const next = filtered[0];
-      const diffSec = Math.floor((next.dt.getTime() - now) / 1000);
-      const isLate = diffSec <= 0;
-      const isUrgent = diffSec <= 300;
-      const isWarn = diffSec <= 900 && !isUrgent;
-      const abs = Math.abs(diffSec);
-      const pad = n => String(n).padStart(2, '0');
-      const hh = pad(Math.floor(abs / 3600)), mm = pad(Math.floor((abs % 3600) / 60)), ss = pad(abs % 60);
-
-      if (isUrgent) {
-        card.className = 'rounded-2xl bg-crimson-soft border-2 border-[#C11F28] p-4 sm:p-5 transition-all animate-urgent';
-        badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-[#C11F28] text-white';
-        badge.textContent = isLate ? 'SAHAYA ÇIKIŞ ZAMANI!' : 'SON 5 DAKİKA — HAZIRLANIN';
-        if (state.soundEnabled && diffSec > -15 && diffSec % 10 === 0 && state.lastBeepSec !== diffSec) {
-          state.lastBeepSec = diffSec;
-          playBeep(920, 0.22);
-        }
-      } else if (isWarn) {
-        card.className = 'rounded-2xl bg-amber-500/10 border-2 border-amber-500/50 p-4 sm:p-5 transition-all';
-        badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-amber-500 text-zinc-950';
-        badge.textContent = '15 DAKİKADAN AZ KALDI';
-      } else {
-        card.className = 'rounded-2xl bg-surface border-2 border-main p-4 sm:p-5 transition-all';
-        badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-elevated text-sec';
-        badge.textContent = `SIRADAKİ MAÇ · ${next.matchTime || next.time} (${next.field || 'SAHA'})`;
-      }
-
-      const timerCls = isUrgent ? 'text-crimson' : isWarn ? 'text-amber-500' : 'text-main';
-      const nextTeams = extractCleanTeams(next);
-      content.innerHTML = `
-        <div class="flex justify-center mb-1">${catBadge(next.category)}</div>
-        <div class="text-4xl sm:text-5xl font-black tracking-tight tabular-nums ${timerCls} my-1">
-          ${isLate ? '-' : ''}${hh}:${mm}:${ss}
-        </div>
-        <div class="text-sm font-extrabold text-main">
-          ${esc(nextTeams.team1)}
-          ${nextTeams.team2 ? `<span class="text-sec font-semibold mx-1.5">vs</span><span class="text-crimson">${esc(nextTeams.team2)}</span>` : ''}
-        </div>
-      `;
-    }
-
-    function renderMatches() {
-      renderCountdown();
-      const container = document.getElementById('matches-list');
-      let list = state.matches.filter(matchCat).sort((a, b) => (a.matchTime || a.time || '').localeCompare(b.matchTime || b.time || ''));
-      if (state.matchFilter === 'upcoming') list = list.filter(m => !isMatchDone(m));
-      else if (state.matchFilter === 'done') list = list.filter(isMatchDone);
-
-      if (list.length === 0) {
-        container.innerHTML = `<div class="rounded-2xl bg-surface border border-dashed border-main p-8 text-center text-xs font-semibold text-sec">Bu filtrede maç bulunmuyor.</div>`;
-        return;
-      }
-
-      container.innerHTML = list.map(m => {
-        const done = isMatchDone(m);
-        const { team1, team2 } = extractCleanTeams(m);
-        return `
-          <div class="rounded-2xl bg-surface border ${done ? 'border-subtle opacity-75' : 'border-main'} p-3.5 sm:p-4 space-y-3">
-            <!-- Üst Satır: Sol [SAAT] [SAHA] — Sağ [BEKLİYOR / BİTTİ] -->
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="px-3 py-1.5 rounded-xl bg-input border border-main text-sm font-black text-main tabular-nums">${esc(m.matchTime || m.time)}</span>
-                <span class="px-3 py-1.5 rounded-xl bg-input border border-main text-xs font-extrabold text-main uppercase">${esc(m.field || 'SAHA')}</span>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <span class="px-3 py-1.5 rounded-xl border text-xs font-black uppercase ${
-                  done
-                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-500'
-                    : 'bg-crimson-soft border-crimson/40 text-crimson'
-                }">${done ? 'BİTTİ' : 'BEKLİYOR'}</span>
-                <button data-del-match="${m.id}" class="w-8 h-8 rounded-xl bg-elevated/60 hover:bg-crimson-soft text-mut hover:text-crimson flex items-center justify-center transition" title="Maçı Sil">✕</button>
-              </div>
-            </div>
-
-            <!-- Alt Satır: İki Ayrı Takım Kutucuğu -->
-            ${team2
-              ? `<div class="grid grid-cols-2 gap-2.5">
-                  <div class="rounded-2xl bg-input border border-main px-3 py-4 flex items-center justify-center text-center min-h-[60px]">
-                    <span class="text-sm sm:text-base font-black text-main break-words leading-snug">${esc(team1)}</span>
-                  </div>
-                  <div class="rounded-2xl bg-input border border-main px-3 py-4 flex items-center justify-center text-center min-h-[60px]">
-                    <span class="text-sm sm:text-base font-black text-crimson break-words leading-snug">${esc(team2)}</span>
-                  </div>
-                </div>`
-              : `<div class="rounded-2xl bg-input border border-main px-3 py-4 flex items-center justify-center text-center min-h-[60px]">
-                  <span class="text-sm sm:text-base font-black text-main break-words leading-snug">${esc(team1)}</span>
-                </div>`
-            }
-
-            <button data-toggle-match="${m.id}" data-done="${done ? '1' : '0'}" class="w-full py-2.5 rounded-xl text-xs font-extrabold transition active:scale-95 ${done ? 'bg-elevated text-main' : 'btn-crimson'}">
-              ${done ? 'Bekleyenlere Geri Al' : 'Maç Bitti Olarak İşaretle ✓'}
-            </button>
-          </div>
-        `;
-      }).join('');
-
-      container.querySelectorAll('[data-toggle-match]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const wasDone = btn.dataset.done === '1';
-          updateDoc(doc(db, 'matches', btn.dataset.toggleMatch), { status: wasDone ? 'upcoming' : 'done' });
-        });
-      });
-      container.querySelectorAll('[data-del-match]').forEach(btn => {
-        btn.addEventListener('click', () => openConfirm('Maç silinsin mi?', '', () => deleteDoc(doc(db, 'matches', btn.dataset.delMatch))));
-      });
-    }
-
-    // ==================== 2. PİLLER ====================
-    document.getElementById('btn-open-battery-modal').addEventListener('click', () => {
-      document.getElementById('form-battery').reset();
-      if (state.selectedCategory !== 'Tümü') document.getElementById('bat-category').value = state.selectedCategory;
-      document.getElementById('bat-code').value = `LIPO-0${state.batteries.length + 1}`;
-      document.getElementById('modal-battery').classList.remove('hidden');
-    });
-
-    document.getElementById('form-battery').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await addDoc(collection(db, 'batteries'), {
-          code: document.getElementById('bat-code').value.trim(),
-          category: document.getElementById('bat-category').value,
-          voltage: document.getElementById('bat-voltage').value.trim(),
-          status: document.getElementById('bat-status').value,
-          updatedBy: getUserDisplay(),
-          updatedAt: Date.now()
-        });
-        document.getElementById('modal-battery').classList.add('hidden');
-        showToast('Pil eklendi');
-      } catch (err) { showToast('Hata: ' + err.code, 'error'); }
-    });
-
-    function normBatStatus(st) {
-      if (st === 'Hazır' || st === 'full') return 'ready';
-      if (st === 'Şarjda') return 'charging';
-      if (st === 'Robotta') return 'in_robot';
-      if (st === 'Düşük' || st === 'Boş') return 'empty';
-      return st || 'ready';
-    }
-
-    function renderBatteries() {
-      const totalReady = state.batteries.filter(b => normBatStatus(b.status) === 'ready').length;
-      const badge = document.getElementById('badge-batteries');
-      badge.textContent = totalReady;
-      badge.classList.toggle('hidden', state.batteries.length === 0);
-
-      const list = state.batteries.filter(matchCat);
-      document.getElementById('bat-count-ready').textContent = list.filter(b => normBatStatus(b.status) === 'ready').length;
-      document.getElementById('bat-count-charging').textContent = list.filter(b => normBatStatus(b.status) === 'charging').length;
-      document.getElementById('bat-count-inrobot').textContent = list.filter(b => normBatStatus(b.status) === 'in_robot').length;
-      document.getElementById('bat-count-empty').textContent = list.filter(b => ['empty', 'faulty'].includes(normBatStatus(b.status))).length;
-
-      const container = document.getElementById('batteries-list');
-      if (list.length === 0) {
-        container.innerHTML = `<div class="col-span-full rounded-2xl bg-surface border border-dashed border-main p-8 text-center text-xs font-semibold text-sec">Bu kategoride pil kaydı yok.</div>`;
-        return;
-      }
-
-      const statuses = [
-        { id: 'ready', label: 'Hazır', cls: 'bg-emerald-500 text-zinc-950' },
-        { id: 'charging', label: 'Şarjda', cls: 'bg-amber-500 text-zinc-950' },
-        { id: 'in_robot', label: 'Robotta', cls: 'bg-[#4F4F4F] text-white' },
-        { id: 'empty', label: 'Boş', cls: 'bg-[#C11F28] text-white' }
-      ];
-
-      container.innerHTML = list.map(b => {
-        const st = normBatStatus(b.status);
-        const borderCls = st === 'ready' ? 'border-emerald-500/50' : st === 'charging' ? 'border-amber-500/50' : st === 'in_robot' ? 'border-zinc-500/60' : 'border-[#C11F28]/60';
-        return `
-          <div class="rounded-2xl bg-surface border-2 ${borderCls} p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div class="space-y-1">
-                ${catBadge(b.category)}
-                <h3 class="text-base font-black text-main">${esc(b.code || b.name)}</h3>
-              </div>
-              <div class="flex items-center gap-1.5">
-                ${b.voltage ? `<span class="px-2 py-0.5 rounded-lg bg-elevated text-xs font-black text-main tabular-nums">${esc(b.voltage)}V</span>` : ''}
-                <button data-del-bat="${b.id}" class="p-1 text-mut hover:text-crimson">✕</button>
-              </div>
-            </div>
-            <div class="grid grid-cols-4 gap-1">
-              ${statuses.map(s => `
-                <button data-st-bat="${b.id}" data-val="${s.id}" class="py-2 rounded-lg text-[10px] font-extrabold transition ${st === s.id ? s.cls : 'bg-elevated text-sec'}">${s.label}</button>
-              `).join('')}
-            </div>
-            <div class="text-[10px] text-mut flex justify-between">
-              <span class="truncate">${esc(b.updatedBy || 'Ekip')}</span>
-              <span>${formatRelTime(b.updatedAt)}</span>
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      container.querySelectorAll('[data-st-bat]').forEach(btn => {
-        btn.addEventListener('click', () => updateDoc(doc(db, 'batteries', btn.dataset.stBat), { status: btn.dataset.val, updatedBy: getUserDisplay(), updatedAt: Date.now() }));
-      });
-      container.querySelectorAll('[data-del-bat]').forEach(btn => {
-        btn.addEventListener('click', () => openConfirm('Pil silinsin mi?', '', () => deleteDoc(doc(db, 'batteries', btn.dataset.delBat))));
-      });
-    }
-
-    // ==================== 3. TAMİR ====================
-    document.querySelectorAll('.repair-filter-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        state.repairFilter = btn.dataset.repairFilter;
-        document.querySelectorAll('.repair-filter-btn').forEach(b => {
-          const act = b.dataset.repairFilter === state.repairFilter;
-          b.className = 'repair-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition ' + (act ? 'bg-elevated text-main' : 'text-sec hover:text-main');
-        });
-        renderRepairs();
-      });
-    });
-
-    document.getElementById('btn-open-repair-modal').addEventListener('click', () => {
-      document.getElementById('form-repair').reset();
-      if (state.selectedCategory !== 'Tümü') document.getElementById('rep-category').value = state.selectedCategory;
-      document.getElementById('modal-repair').classList.remove('hidden');
-    });
-
-    document.getElementById('form-repair').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await addDoc(collection(db, 'repairs'), {
-          category: document.getElementById('rep-category').value,
-          priority: document.getElementById('rep-priority').value,
-          robotName: document.getElementById('rep-robot').value.trim(),
-          description: document.getElementById('rep-desc').value.trim(),
-          assignee: '',
-          status: 'open',
-          createdBy: getUserDisplay(),
-          createdRole: state.userRole,
-          createdAt: Date.now()
-        });
-        document.getElementById('modal-repair').classList.add('hidden');
-        showToast('Arıza bildirildi');
-      } catch (err) { showToast('Hata: ' + err.code, 'error'); }
-    });
-
-    function renderRepairs() {
-      const isRes = (r) => r.status === 'resolved' || r.status === 'Çözüldü' || r.resolved === true;
-      const openCount = state.repairs.filter(r => !isRes(r)).length;
-      const badge = document.getElementById('badge-repairs');
-      badge.textContent = openCount;
-      badge.classList.toggle('hidden', openCount === 0);
-
-      const list = state.repairs.filter(matchCat).filter(r => state.repairFilter === 'resolved' ? isRes(r) : !isRes(r))
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-
-      const container = document.getElementById('repairs-list');
-      if (list.length === 0) {
-        container.innerHTML = `<div class="rounded-2xl bg-surface border border-dashed border-main p-8 text-center text-xs font-semibold text-sec">Bu görünümde arıza kaydı yok.</div>`;
-        return;
-      }
-
-      container.innerHTML = list.map(r => {
-        const prio = r.priority === 'Kritik' ? 'high' : r.priority === 'Orta' ? 'medium' : (r.priority || 'medium');
-        const prioBadge = prio === 'high' ? '<span class="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-[#C11F28] text-white">ACİL</span>'
-          : prio === 'medium' ? '<span class="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-500/20 text-amber-500">NORMAL</span>'
-          : '<span class="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-elevated text-sec">DÜŞÜK</span>';
-        const st = isRes(r) ? 'resolved' : (r.status === 'in_progress' || r.status === 'Tamirde' ? 'in_progress' : 'open');
-        const stLabel = st === 'resolved' ? 'Çözüldü' : st === 'in_progress' ? 'Tamirde' : 'Bekliyor';
-        const nextSt = st === 'open' ? 'in_progress' : st === 'in_progress' ? 'resolved' : 'open';
-        const nextBtnText = st === 'open' ? 'Tamire Al (Üstlen)' : st === 'in_progress' ? 'Çözüldü İşaretle ✓' : 'Tekrar Aç';
-
-        return `
-          <div class="rounded-2xl bg-surface border border-main border-l-4 ${prio === 'high' ? 'border-l-[#C11F28]' : 'border-l-[#4F4F4F]'} p-4 space-y-2.5">
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                ${catBadge(r.category)}
-                ${prioBadge}
-                <span class="text-sm font-extrabold text-main">${esc(r.robotName || r.robot)}</span>
-              </div>
-              <button data-del-rep="${r.id}" class="p-1 text-mut hover:text-crimson">✕</button>
-            </div>
-            <p class="text-sm font-semibold text-main">${esc(r.description || r.title || r.detail)}</p>
-            <div class="flex items-center gap-1.5 flex-wrap text-[11px] text-mut">
-              ${roleBadgeHtml(r.createdRole)}
-              <span>${esc(r.createdBy || r.reporter || 'Ekip')}</span>
-              ${r.assignee ? `<span class="font-bold text-main">• Üstlenen: ${esc(r.assignee)}</span>` : ''}
-              <span>• ${stLabel} • ${formatRelTime(r.createdAt)}</span>
-            </div>
-            <button data-cycle-rep="${r.id}" data-next="${nextSt}" class="w-full py-2.5 rounded-xl text-xs font-extrabold transition active:scale-95 ${
-              st === 'in_progress' ? 'bg-emerald-500 text-zinc-950' : st === 'open' ? 'btn-crimson' : 'bg-elevated text-main'
-            }">${nextBtnText}</button>
-          </div>
-        `;
-      }).join('');
-
-      container.querySelectorAll('[data-cycle-rep]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const next = btn.dataset.next;
-          const upd = { status: next, resolved: next === 'resolved' };
-          if (next === 'in_progress') upd.assignee = getUserDisplay();
-          updateDoc(doc(db, 'repairs', btn.dataset.cycleRep), upd);
-          showToast(next === 'resolved' ? 'Tamir çözüldü!' : next === 'in_progress' ? 'Tamir üstlenildi' : 'Arıza tekrar açıldı');
-        });
-      });
-      container.querySelectorAll('[data-del-rep]').forEach(btn => {
-        btn.addEventListener('click', () => openConfirm('Arıza kaydı silinsin mi?', '', () => deleteDoc(doc(db, 'repairs', btn.dataset.delRep))));
-      });
-    }
-
-    // ==================== 4. KONTROL (TEKNİK MUAYENE) ====================
-    document.getElementById('btn-open-check-modal').addEventListener('click', () => {
-      document.getElementById('form-check').reset();
-      if (state.selectedCategory !== 'Tümü') document.getElementById('chk-category').value = state.selectedCategory;
-      document.getElementById('modal-check').classList.remove('hidden');
-    });
-
-    document.getElementById('form-check').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await addDoc(collection(db, 'checklists'), {
-          category: document.getElementById('chk-category').value,
-          text: document.getElementById('chk-text').value.trim(),
-          done: false,
-          checkedBy: '',
-          createdAt: Date.now()
-        });
-        document.getElementById('modal-check').classList.add('hidden');
-        showToast('Kontrol maddesi eklendi');
-      } catch (err) { showToast('Hata: ' + err.code, 'error'); }
-    });
-
-    document.getElementById('btn-load-default-checklist').addEventListener('click', async () => {
-      const cats = state.selectedCategory === 'Tümü' ? Object.keys(DEFAULT_CHECKLISTS) : [state.selectedCategory];
-      let added = 0;
-      for (const cat of cats) {
-        const existing = new Set(state.checklists.filter(c => c.category === cat).map(c => c.text));
-        for (const text of (DEFAULT_CHECKLISTS[cat] || [])) {
-          if (!existing.has(text)) {
-            await addDoc(collection(db, 'checklists'), { category: cat, text, done: false, checkedBy: '', createdAt: Date.now() });
-            added++;
-          }
-        }
-      }
-      showToast(added > 0 ? `${added} standart madde yüklendi` : 'Maddeler zaten yüklü');
-    });
-
-    document.getElementById('btn-reset-checklist').addEventListener('click', () => {
-      const doneList = state.checklists.filter(matchCat).filter(c => c.done);
-      if (doneList.length === 0) return showToast('Sıfırlanacak işaretli madde yok');
-      openConfirm('Yeni maç için sıfırlansın mı?', 'Görünen kategorideki tüm tikler kaldırılacak.', async () => {
-        for (const c of doneList) await updateDoc(doc(db, 'checklists', c.id), { done: false, checkedBy: '' });
-        showToast('Kontrol listesi sıfırlandı');
-      });
-    });
-
-    function renderChecklists() {
-      const list = state.checklists.filter(matchCat);
-      const doneCount = list.filter(c => c.done).length;
-      const pct = list.length ? Math.round((doneCount / list.length) * 100) : 0;
-
-      document.getElementById('checklist-cat-label').textContent = `Kategori: ${state.selectedCategory}`;
-      document.getElementById('checklist-percent').textContent = `${doneCount}/${list.length} Hazır`;
-      document.getElementById('checklist-bar').style.width = `${pct}%`;
-
-      const container = document.getElementById('checklists-list');
-      if (list.length === 0) {
-        container.innerHTML = `<div class="rounded-2xl bg-surface border border-dashed border-main p-8 text-center text-xs font-semibold text-sec">Kontrol maddesi yok. Yukarıdan <strong class="text-main">Varsayılan Maddeleri Yükle</strong> butonuna basabilirsiniz.</div>`;
-        return;
-      }
-
-      container.innerHTML = list.map(c => `
-        <div class="rounded-2xl bg-surface border ${c.done ? 'border-emerald-500/45' : 'border-main'} p-3.5 flex items-center justify-between gap-3">
-          <button data-toggle-chk="${c.id}" data-done="${c.done ? '1' : '0'}" class="flex items-center gap-3 flex-1 text-left min-w-0">
-            <div class="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${c.done ? 'bg-emerald-500 text-zinc-950' : 'border-2 border-main'}">
-              ${c.done ? '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>' : ''}
-            </div>
-            <div class="min-w-0">
-              <div class="mb-0.5">${catBadge(c.category)}</div>
-              <div class="text-sm font-bold ${c.done ? 'line-through text-sec' : 'text-main'}">${esc(c.text)}</div>
-              ${c.done && c.checkedBy ? `<div class="text-[10px] text-emerald-500 font-semibold">Onaylayan: ${esc(c.checkedBy)}</div>` : ''}
-            </div>
-          </button>
-          <button data-del-chk="${c.id}" class="p-1.5 text-mut hover:text-crimson shrink-0">✕</button>
-        </div>
-      `).join('');
-
-      container.querySelectorAll('[data-toggle-chk]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const wasDone = btn.dataset.done === '1';
-          updateDoc(doc(db, 'checklists', btn.dataset.toggleChk), { done: !wasDone, checkedBy: !wasDone ? getUserDisplay() : '' });
-        });
-      });
-      container.querySelectorAll('[data-del-chk]').forEach(btn => {
-        btn.addEventListener('click', () => deleteDoc(doc(db, 'checklists', btn.dataset.delChk)));
-      });
-    }
-
-    // ==================== 5. ENVANTER ("KİMDE?") ====================
-    document.getElementById('btn-open-inv-modal').addEventListener('click', () => {
-      document.getElementById('form-inv').reset();
-      document.getElementById('modal-inv').classList.remove('hidden');
-    });
-
-    document.getElementById('form-inv').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await addDoc(collection(db, 'inventory'), {
-          name: document.getElementById('inv-name').value.trim(),
-          group: document.getElementById('inv-group').value,
-          status: 'pit',
-          holderName: '',
-          holderRole: '',
-          updatedAt: Date.now()
-        });
-        document.getElementById('modal-inv').classList.add('hidden');
-        showToast('Ekipman eklendi');
-      } catch (err) { showToast('Hata: ' + err.code, 'error'); }
-    });
-
-    document.getElementById('inv-search').addEventListener('input', () => renderInventory());
-
-    function renderInventory() {
-      const q = document.getElementById('inv-search').value.trim().toLowerCase();
-      const container = document.getElementById('inventory-list');
-
-      if (state.inventory.length === 0) {
-        container.innerHTML = `
-          <div class="col-span-full rounded-2xl bg-surface border border-dashed border-main p-8 text-center space-y-3">
-            <p class="text-xs font-semibold text-sec">Henüz ekipman eklenmemiş.</p>
-            <button id="btn-seed-tools" class="px-4 py-2.5 rounded-xl btn-crimson text-xs font-extrabold transition active:scale-95">
-              Standart Takım Çantasını Yükle
-            </button>
-          </div>
-        `;
-        document.getElementById('btn-seed-tools').addEventListener('click', async () => {
-          for (const t of STARTER_TOOLS) {
-            await addDoc(collection(db, 'inventory'), { name: t.name, group: t.group, status: 'pit', holderName: '', holderRole: '', updatedAt: Date.now() });
-          }
-          showToast('Standart takım çantası yüklendi!');
-        });
-        return;
-      }
-
-      const list = state.inventory.filter(i => {
-        if (!q) return true;
-        return (i.name || '').toLowerCase().includes(q) || (i.holderName || i.holder || '').toLowerCase().includes(q) || (i.holderRole || '').toLowerCase().includes(q);
-      }).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'tr'));
-
-      container.innerHTML = list.map(i => {
-        const isTaken = i.status === 'taken' || i.status === 'Bende / Kullanımda';
-        const holderText = i.holderName ? `${i.holderName}` : (i.holder || '');
-        return `
-          <div class="rounded-2xl bg-surface border border-main p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <span class="px-1.5 py-0.5 rounded bg-elevated text-[10px] font-bold text-sec">${esc(i.group || i.type || 'Alet')}</span>
-                <h3 class="text-sm font-black text-main mt-1">${esc(i.name)}</h3>
-              </div>
-              <button data-del-inv="${i.id}" class="p-1 text-mut hover:text-crimson">✕</button>
-            </div>
-            <div class="px-2.5 py-2 rounded-xl border text-xs font-extrabold ${
-              isTaken ? 'bg-crimson-soft border-crimson/35 text-crimson' : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-500'
-            }">
-              ${isTaken
-                ? `<div class="flex items-center gap-1.5 flex-wrap"><span>Kullanımda: ${esc(holderText)}</span> ${roleBadgeHtml(i.holderRole)}</div>`
-                : 'Pit Masasında'}
-            </div>
-            <div class="grid grid-cols-2 gap-1.5">
-              <button data-inv-take="${i.id}" class="py-2 rounded-lg btn-crimson text-[11px] font-extrabold transition active:scale-95">Ben Aldım</button>
-              <button data-inv-return="${i.id}" class="py-2 rounded-lg bg-elevated border border-main text-main text-[11px] font-extrabold transition active:scale-95">Masaya Bırak</button>
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      container.querySelectorAll('[data-inv-take]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          updateDoc(doc(db, 'inventory', btn.dataset.invTake), {
-            status: 'taken',
-            holderName: state.userName || getRoleObj(state.userRole).short,
-            holderRole: state.userRole,
-            updatedAt: Date.now()
-          });
-          showToast('Ekipman üzerinize alındı');
-        });
-      });
-      container.querySelectorAll('[data-inv-return]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          updateDoc(doc(db, 'inventory', btn.dataset.invReturn), { status: 'pit', holderName: '', holderRole: '', updatedAt: Date.now() });
-          showToast('Pit masasına bırakıldı');
-        });
-      });
-      container.querySelectorAll('[data-del-inv]').forEach(btn => {
-        btn.addEventListener('click', () => openConfirm('Ekipman silinsin mi?', '', () => deleteDoc(doc(db, 'inventory', btn.dataset.delInv))));
-      });
-    }
-
-    // ==================== 6. RAKİPLER ====================
-    document.getElementById('btn-open-scout-modal').addEventListener('click', () => {
-      document.getElementById('modal-scout-title').textContent = 'Rakip Analizi Ekle';
-      document.getElementById('scout-id').value = '';
-      document.getElementById('form-scout').reset();
-      if (state.selectedCategory !== 'Tümü') document.getElementById('scout-category').value = state.selectedCategory;
-      document.getElementById('modal-scout').classList.remove('hidden');
-    });
-
-    document.getElementById('form-scout').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const id = document.getElementById('scout-id').value;
-      const payload = {
-        category: document.getElementById('scout-category').value,
-        rating: Number(document.getElementById('scout-rating').value),
-        teamName: document.getElementById('scout-team').value.trim(),
-        robotName: document.getElementById('scout-robot').value.trim(),
-        strengths: document.getElementById('scout-strengths').value.trim(),
-        weaknesses: document.getElementById('scout-weaknesses').value.trim(),
-        notes: document.getElementById('scout-notes').value.trim(),
-        createdBy: getUserDisplay(),
-        createdAt: Date.now()
-      };
-      try {
-        if (id) await updateDoc(doc(db, 'scouting', id), payload);
-        else await addDoc(collection(db, 'scouting'), payload);
-        document.getElementById('modal-scout').classList.add('hidden');
-        showToast('Rakip analizi kaydedildi');
-      } catch (err) { showToast('Hata: ' + err.code, 'error'); }
-    });
-
-    document.getElementById('scout-search').addEventListener('input', () => renderScouting());
-
-    function renderScouting() {
-      const q = document.getElementById('scout-search').value.trim().toLowerCase();
-      const list = state.scouting.filter(matchCat).filter(s => {
-        if (!q) return true;
-        return (s.teamName || s.name || '').toLowerCase().includes(q) || (s.robotName || '').toLowerCase().includes(q) || (s.notes || s.strategy || '').toLowerCase().includes(q);
-      }).sort((a, b) => (b.rating || b.threat || 0) - (a.rating || a.threat || 0));
-
-      const container = document.getElementById('scouting-list');
-      if (list.length === 0) {
-        container.innerHTML = `<div class="rounded-2xl bg-surface border border-dashed border-main p-8 text-center text-xs font-semibold text-sec">Bu kategoride rakip analizi yok.</div>`;
-        return;
-      }
-
-      container.innerHTML = list.map(s => {
-        const rate = s.rating || s.threat || 3;
-        const stars = '★'.repeat(rate) + '☆'.repeat(5 - rate);
-        return `
-          <div class="rounded-2xl bg-surface border border-main p-4 space-y-2.5">
-            <div class="flex items-start justify-between gap-2">
-              <div class="space-y-1">
-                <div class="flex items-center gap-2 flex-wrap">
-                  ${catBadge(s.category)}
-                  <span class="text-xs font-black tracking-widest text-crimson">${stars}</span>
-                </div>
-                <h3 class="text-base font-black text-main">${esc(s.teamName || s.name)} ${s.robotName ? `<span class="text-xs font-bold text-sec">(${esc(s.robotName)})</span>` : ''}</h3>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button data-edit-scout="${s.id}" class="p-1 text-xs font-bold text-sec hover:text-main">Düzenle</button>
-                <button data-del-scout="${s.id}" class="p-1 text-mut hover:text-crimson">✕</button>
-              </div>
-            </div>
-            ${s.strengths ? `<div class="text-xs"><span class="font-extrabold text-emerald-500">Güçlü:</span> <span class="text-main">${esc(s.strengths)}</span></div>` : ''}
-            ${s.weaknesses ? `<div class="text-xs"><span class="font-extrabold text-crimson">Zayıf:</span> <span class="text-main">${esc(s.weaknesses)}</span></div>` : ''}
-            ${(s.notes || s.strategy) ? `<div class="text-xs bg-input rounded-xl p-3 border border-subtle text-sec">${esc(s.notes || s.strategy)}</div>` : ''}
-            <div class="text-[10px] text-mut">Ekleyen: ${esc(s.createdBy || s.updatedBy || 'Ekip')}</div>
-          </div>
-        `;
-      }).join('');
-
-      container.querySelectorAll('[data-edit-scout]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const s = state.scouting.find(x => x.id === btn.dataset.editScout);
-          if (!s) return;
-          document.getElementById('modal-scout-title').textContent = 'Rakip Analizini Düzenle';
-          document.getElementById('scout-id').value = s.id;
-          document.getElementById('scout-category').value = s.category || 'Mega Futro';
-          document.getElementById('scout-rating').value = s.rating || s.threat || 3;
-          document.getElementById('scout-team').value = s.teamName || s.name || '';
-          document.getElementById('scout-robot').value = s.robotName || '';
-          document.getElementById('scout-strengths').value = s.strengths || '';
-          document.getElementById('scout-weaknesses').value = s.weaknesses || '';
-          document.getElementById('scout-notes').value = s.notes || s.strategy || '';
-          document.getElementById('modal-scout').classList.remove('hidden');
-        });
-      });
-      container.querySelectorAll('[data-del-scout]').forEach(btn => {
-        btn.addEventListener('click', () => openConfirm('Rakip analizi silinsin mi?', '', () => deleteDoc(doc(db, 'scouting', btn.dataset.delScout))));
-      });
-    }
-
-    function renderAll() {
-      renderMatches();
-      renderBatteries();
-      renderRepairs();
-      renderChecklists();
-      renderInventory();
-      renderScouting();
-    }
-
-    // ==================== TAKIM PIN KİLİDİ MANTIĞI ====================
-    let appInitialized = false;
-    function unlockAndStart() {
-      document.getElementById('pin-gate').classList.add('hidden');
-      if (appInitialized) return;
-      appInitialized = true;
-      startListeners();
-      setInterval(renderCountdown, 1000);
-    }
-
-    document.getElementById('btn-toggle-pin-vis').addEventListener('click', () => {
-      const inp = document.getElementById('input-team-pin');
-      const isHidden = inp.type === 'password';
-      inp.type = isHidden ? 'text' : 'password';
-      document.getElementById('icon-pin-show').classList.toggle('hidden', isHidden);
-      document.getElementById('icon-pin-hide').classList.toggle('hidden', !isHidden);
-    });
-
-    document.getElementById('form-pin-gate').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const entered = document.getElementById('input-team-pin').value.trim();
-      const errEl = document.getElementById('pin-error-msg');
-      const card = document.getElementById('pin-card');
-
-      if (entered === TEAM_PIN) {
-        errEl.classList.add('hidden');
-        localStorage.setItem('kosbi_verified_pin', TEAM_PIN);
-        unlockAndStart();
-        showToast('Hoş geldiniz! KOSBİ Pit sistemi açıldı.');
-      } else {
-        errEl.classList.remove('hidden');
-        card.classList.remove('animate-shake');
-        void card.offsetWidth;
-        card.classList.add('animate-shake');
-        document.getElementById('input-team-pin').value = '';
-        document.getElementById('input-team-pin').focus();
-      }
-    });
-
-    // --- BAŞLATMA ---
-    applyTheme();
-    updateLogoDisplay();
-    updateHeaderRole();
-    renderCategoryBar();
-    updateNavStyles();
-
-    if (localStorage.getItem('kosbi_verified_pin') === TEAM_PIN) {
-      unlockAndStart();
-    } else {
-      setTimeout(() => document.getElementById('input-team-pin')?.focus(), 100);
     }
   </script>
 </body>
