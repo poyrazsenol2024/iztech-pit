@@ -1,840 +1,38 @@
-<!DOCTYPE html>
-<html lang="tr" class="dark">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KOSBİ MTAL — IZTECH Pit Takip</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <style>
-    :root {
-      --bg-page: #0a0a0c;
-      --bg-surface: #131317;
-      --bg-elevated: #1c1c22;
-      --bg-input: #0e0e12;
-      --border-main: #272730;
-      --text-main: #f4f4f6;
-      --text-sec: #a1a1aa;
-      --text-mut: #71717a;
-      --crimson: #e11d48;
-      --crimson-hover: #be123c;
-      --crimson-soft: rgba(225, 29, 72, 0.14);
-    }
+<!-- ==================== JAVASCRIPT & FIREBASE ==================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      addDoc,
+      setDoc,
+      updateDoc,
+      deleteDoc,
+      onSnapshot,
+      query,
+      orderBy
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-    html:not(.dark) {
-      --bg-page: #f4f5f7;
-      --bg-surface: #ffffff;
-      --bg-elevated: #f1f2f5;
-      --bg-input: #f8f9fb;
-      --border-main: #e4e4e7;
-      --text-main: #18181b;
-      --text-sec: #52525b;
-      --text-mut: #71717a;
-      --crimson: #dc2626;
-      --crimson-hover: #b91c1c;
-      --crimson-soft: rgba(220, 38, 38, 0.10);
-    }
-
-    * { box-sizing: border-box; }
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: var(--bg-page);
-      color: var(--text-main);
-      margin: 0;
-      min-height: 100vh;
-      overflow-x: hidden;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    .bg-page { background-color: var(--bg-page); }
-    .bg-surface { background-color: var(--bg-surface); }
-    .bg-elevated { background-color: var(--bg-elevated); }
-    .bg-input { background-color: var(--bg-input); }
-    .border-main { border-color: var(--border-main); }
-    .text-main { color: var(--text-main); }
-    .text-sec { color: var(--text-sec); }
-    .text-mut { color: var(--text-mut); }
-    .text-crimson { color: var(--crimson); }
-    .bg-crimson-soft { background-color: var(--crimson-soft); }
-    .border-crimson { border-color: var(--crimson); }
-
-    .btn-crimson {
-      background: linear-gradient(135deg, #e11d48, #be123c);
-      color: #ffffff;
-    }
-    .btn-crimson:hover {
-      background: linear-gradient(135deg, #f43f5e, #e11d48);
-    }
-
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-
-    @keyframes pulseSoft {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.6; transform: scale(0.96); }
-    }
-    .animate-pulse-soft { animation: pulseSoft 1.8s ease-in-out infinite; }
-  </style>
-</head>
-<body class="bg-page text-main antialiased pb-24">
-
-  <!-- ==================== TAKIM PIN GİRİŞ EKRANI ==================== -->
-  <div id="pin-overlay" class="fixed inset-0 z-50 bg-page/95 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="w-full max-w-sm rounded-3xl bg-surface border border-main p-6 shadow-2xl space-y-5">
-      <div class="text-center space-y-2">
-        <div class="w-14 h-14 mx-auto rounded-2xl bg-crimson-soft border border-crimson/30 flex items-center justify-center">
-          <svg class="w-7 h-7 text-crimson" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-          </svg>
-        </div>
-        <h1 class="text-lg font-black tracking-tight text-main">KOSBİ MTAL Pit Sistemi</h1>
-        <p class="text-xs text-sec">IZTECH Roboleague canlı yarışma paneline erişmek için takım PIN kodunu girin.</p>
-      </div>
-      <form id="form-pin" action="javascript:void(0)" class="space-y-3">
-        <input id="input-pin" type="password" inputmode="numeric" maxlength="10" placeholder="Takım PIN" required
-          class="w-full px-4 py-3.5 rounded-2xl bg-input border border-main text-center text-lg font-black tracking-[0.3em] text-main focus:outline-none focus:border-crimson" />
-        <p id="pin-error" class="hidden text-xs font-bold text-crimson text-center">Hatalı PIN kodu. Tekrar deneyin.</p>
-        <button type="submit" class="w-full py-3.5 rounded-2xl btn-crimson font-extrabold text-sm shadow-lg transition active:scale-95">
-          Sisteme Giriş Yap
-        </button>
-      </form>
-    </div>
-  </div>
-
-  <!-- ==================== ÜST BAR (HEADER) ==================== -->
-  <header class="sticky top-0 z-30 bg-surface/90 backdrop-blur-md border-b border-main">
-    <div class="max-w-4xl mx-auto px-3 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
-      <!-- Sol: Logo & Başlık -->
-      <div class="flex items-center gap-2.5 min-w-0 flex-1">
-        <button id="btn-logo-click" type="button" class="relative w-10 h-10 rounded-xl bg-crimson-soft border border-crimson/30 flex items-center justify-center overflow-hidden shrink-0" title="KOSBİ MTAL">
-          <img id="header-logo-img" class="hidden w-full h-full object-cover" alt="Logo" />
-          <svg id="header-logo-svg" class="w-5 h-5 text-crimson" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-        </button>
-        <div class="min-w-0">
-          <div class="flex items-center gap-1.5">
-            <h1 class="text-sm sm:text-base font-black tracking-tight text-main truncate">KOSBİ MTAL PIT</h1>
-            <span id="sync-dot" class="w-2 h-2 rounded-full bg-amber-400 shrink-0" title="Bağlanıyor..."></span>
-          </div>
-          <p class="text-[11px] font-semibold text-sec truncate">IZTECH Roboleague Canlı Takip</p>
-        </div>
-      </div>
-
-      <!-- Sağ: Tema ve Yardım -->
-      <div class="flex items-center gap-1.5 shrink-0 sm:order-3">
-        <button id="btn-theme" type="button" class="w-9 h-9 rounded-xl bg-elevated border border-main flex items-center justify-center text-sec hover:text-main transition active:scale-95" title="Tema Değiştir">
-          <svg id="icon-sun" class="w-4 h-4 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
-          </svg>
-          <svg id="icon-moon" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-          </svg>
-        </button>
-        <button id="btn-open-help" type="button" class="w-9 h-9 rounded-xl bg-elevated border border-main flex items-center justify-center text-sec hover:text-main transition active:scale-95" title="Kullanım Bilgisi">
-          <span class="text-xs font-black">?</span>
-        </button>
-      </div>
-
-      <!-- Profil / Rol Çubuğu -->
-      <div class="w-full sm:w-auto sm:order-2">
-        <button id="btn-open-profile" type="button" class="w-full sm:w-auto h-9 px-3 rounded-xl bg-elevated border border-main flex items-center justify-between sm:justify-start gap-2 text-xs font-extrabold text-main hover:border-crimson/50 transition active:scale-95">
-          <span class="flex items-center gap-2 min-w-0">
-            <span id="header-role-dot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
-            <span id="header-role-label" class="truncate sm:max-w-[170px]">Profil Seç</span>
-          </span>
-          <span class="flex items-center gap-1.5 shrink-0">
-            <span id="header-admin-badge" class="hidden px-1.5 py-0.5 rounded-md bg-crimson-soft text-crimson text-[10px] font-black">YETKİLİ</span>
-            <span class="text-[10px] text-mut sm:hidden">Düzenle ▾</span>
-          </span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Kategori Filtre Çubuğu -->
-    <div class="max-w-4xl mx-auto px-3 sm:px-4 pb-2.5">
-      <div id="category-bar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
-    </div>
-  </header>
-
-  <!-- ==================== ANA İÇERİK ==================== -->
-  <main class="max-w-4xl mx-auto px-3 sm:px-4 pt-3 space-y-4">
-
-    <!-- ==================== CANLI PİT ÖZET ŞERİDİ ==================== -->
-    <section id="pit-summary-bar" class="grid grid-cols-4 gap-1.5 sm:gap-2.5">
-      <button type="button" data-jump-tab="matches" class="rounded-2xl bg-surface border border-main p-2.5 text-left hover:border-crimson/50 transition active:scale-95">
-        <div class="text-[10px] font-bold text-sec truncate">⏱️ Aktif Maç</div>
-        <div id="sum-matches" class="text-base sm:text-lg font-black text-main mt-0.5 tabular-nums">0</div>
-      </button>
-      <button type="button" data-jump-tab="batteries" class="rounded-2xl bg-surface border border-main p-2.5 text-left hover:border-emerald-500/50 transition active:scale-95">
-        <div class="text-[10px] font-bold text-sec truncate">🔋 Hazır Pil</div>
-        <div id="sum-batteries" class="text-base sm:text-lg font-black text-emerald-400 mt-0.5 tabular-nums">0/0</div>
-      </button>
-      <button type="button" data-jump-tab="repairs" class="rounded-2xl bg-surface border border-main p-2.5 text-left hover:border-amber-500/50 transition active:scale-95">
-        <div class="text-[10px] font-bold text-sec truncate">🔧 Açık Arıza</div>
-        <div id="sum-repairs" class="text-base sm:text-lg font-black text-amber-400 mt-0.5 tabular-nums">0</div>
-      </button>
-      <button type="button" data-jump-tab="checklists" class="rounded-2xl bg-surface border border-main p-2.5 text-left hover:border-sky-500/50 transition active:scale-95">
-        <div class="text-[10px] font-bold text-sec truncate">✅ Muayene</div>
-        <div id="sum-checks" class="text-base sm:text-lg font-black text-sky-400 mt-0.5 tabular-nums">%0</div>
-      </button>
-    </section>
-
-    <!-- ==================== CANLI DUYURU PANOSU (SADECE YETKİLİLER EKLEYEBİLİR) ==================== -->
-    <section class="rounded-2xl bg-surface border border-main overflow-hidden">
-      <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-elevated/40 border-b border-main">
-        <button id="btn-toggle-ann" type="button" class="flex items-center gap-2 text-left min-w-0">
-          <span class="w-2 h-2 rounded-full bg-crimson animate-pulse-soft shrink-0"></span>
-          <span class="text-xs font-extrabold text-main truncate">Canlı Duyuru Panosu</span>
-          <span id="ann-count" class="px-1.5 py-0.5 rounded-md bg-elevated text-[10px] font-black text-sec">0</span>
-        </button>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button id="btn-open-ann-modal" type="button" class="hidden h-8 px-3 rounded-xl btn-crimson text-[11px] font-extrabold flex items-center gap-1 transition active:scale-95">
-            <span>+</span><span>Duyuru</span>
-          </button>
-        </div>
-      </div>
-      <div id="ann-body" class="p-3 space-y-2.5">
-        <div id="ann-dept-filters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
-        <div id="announcements-list" class="space-y-2 max-h-56 overflow-y-auto pr-0.5"></div>
-      </div>
-    </section>
-
-    <!-- ==================== 1. SEKME: MAÇLAR ==================== -->
-    <section id="tab-matches" class="tab-panel space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div class="min-w-0">
-          <h2 class="text-sm font-extrabold text-main">Maç Takvimi</h2>
-          <p class="text-xs text-sec mt-0.5">Sıradaki maç geri sayımı ve canlı saha takibi.</p>
-        </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button id="btn-open-match-modal" type="button" class="hidden min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition active:scale-95">
-            <span class="text-base leading-none">+</span>
-            <span>Maç Ekle</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Sıradaki En Yakın Maç Kartı -->
-      <div id="countdown-card" class="hidden rounded-2xl bg-surface border-2 border-main p-4 sm:p-5 transition-all">
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <span id="countdown-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-elevated text-sec">
-            SIRADAKİ EN YAKIN MAÇ
-          </span>
-          <button id="btn-toggle-sound" type="button" class="h-8 px-2.5 rounded-lg bg-elevated border border-main flex items-center gap-1.5 text-xs font-bold text-sec hover:text-main transition active:scale-95" title="5 dk kala sesli uyarı">
-            <svg id="icon-sound-on" class="w-4 h-4 text-emerald-500 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-            </svg>
-            <svg id="icon-sound-off" class="w-4 h-4 text-mut" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
-            </svg>
-            <span id="label-sound" class="hidden sm:inline">Uyarı Kapalı</span>
-          </button>
-        </div>
-        <div id="countdown-content" class="py-1 text-center">
-          <p class="text-sm text-sec">Bekleyen maç bulunmuyor.</p>
-        </div>
-      </div>
-
-      <!-- Maç Durum Filtreleri -->
-      <div class="flex items-center gap-1.5">
-        <button type="button" data-match-filter="all" class="match-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold transition">Tümü</button>
-        <button type="button" data-match-filter="upcoming" class="match-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold transition">Aktif</button>
-        <button type="button" data-match-filter="done" class="match-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold transition">Bitenler</button>
-      </div>
-
-      <div id="matches-list" class="space-y-3"></div>
-    </section>
-
-    <!-- ==================== 2. SEKME: PİLLER ==================== -->
-    <section id="tab-batteries" class="tab-panel hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div>
-          <h2 class="text-sm font-extrabold text-main">Pil & Şarj Takibi</h2>
-          <p class="text-xs text-sec mt-0.5">LiPo voltaj, robotta ve şarj istasyonu durumu.</p>
-        </div>
-        <button id="btn-open-battery-modal" type="button" class="hidden min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span><span>Pil Ekle</span>
-        </button>
-      </div>
-      <div id="batteries-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-    </section>
-
-    <!-- ==================== 3. SEKME: TAMİR ==================== -->
-    <section id="tab-repairs" class="tab-panel hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div>
-          <h2 class="text-sm font-extrabold text-main">Arıza & Tamir Masası</h2>
-          <p class="text-xs text-sec mt-0.5">Robot arızaları, öncelik ve onarım durumu.</p>
-        </div>
-        <button id="btn-open-repair-modal" type="button" class="hidden min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span><span>Arıza Ekle</span>
-        </button>
-      </div>
-      <div class="flex items-center gap-1.5">
-        <button type="button" data-repair-filter="active" class="repair-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold transition">Açık Arızalar</button>
-        <button type="button" data-repair-filter="done" class="repair-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold transition">Çözülenler</button>
-      </div>
-      <div id="repairs-list" class="space-y-3"></div>
-    </section>
-
-    <!-- ==================== 4. SEKME: KONTROL (ROBOT BAZLI MUAYENE) ==================== -->
-    <section id="tab-checklists" class="tab-panel hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5 flex-wrap">
-        <div>
-          <h2 class="text-sm font-extrabold text-main">Teknik Muayene (Robot Bazlı)</h2>
-          <p class="text-xs text-sec mt-0.5">Her robot için ayrı maç öncesi kontrol kartı ve sıfırlama.</p>
-        </div>
-        <button id="btn-open-check-modal" type="button" class="hidden min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span><span>Robot Muayenesi</span>
-        </button>
-      </div>
-      <div id="checklists-list" class="space-y-3.5"></div>
-    </section>
-
-    <!-- ==================== 5. SEKME: ENVANTER ==================== -->
-    <section id="tab-inventory" class="tab-panel hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5 flex-wrap">
-        <div>
-          <h2 class="text-sm font-extrabold text-main">Ortak Ekipman & Zimmet</h2>
-          <p class="text-xs text-sec mt-0.5">Hangi alet veya yedek parça kimde?</p>
-        </div>
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <button id="btn-load-default-inv" type="button" class="hidden h-9 px-3 rounded-xl bg-elevated border border-main text-xs font-bold text-main hover:border-crimson/50 transition active:scale-95">Standart Çanta</button>
-          <button id="btn-open-inv-modal" type="button" class="hidden h-9 px-3.5 rounded-xl btn-crimson font-extrabold text-xs flex items-center gap-1 transition active:scale-95">+ Ekipman</button>
-        </div>
-      </div>
-      <div id="inventory-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-    </section>
-
-    <!-- ==================== 6. SEKME: RAKİPLER ==================== -->
-    <section id="tab-scouting" class="tab-panel hidden space-y-4">
-      <div class="flex items-center justify-between gap-3 bg-surface border border-main rounded-2xl p-3.5">
-        <div>
-          <h2 class="text-sm font-extrabold text-main">Rakip Analizi (Scout)</h2>
-          <p class="text-xs text-sec mt-0.5">Rakip robotların güçlü/zayıf yönleri ve strateji.</p>
-        </div>
-        <button id="btn-open-scout-modal" type="button" class="hidden min-h-[40px] px-3.5 rounded-xl btn-crimson font-extrabold text-xs flex items-center gap-1.5 transition active:scale-95">
-          <span class="text-base leading-none">+</span><span>Analiz Ekle</span>
-        </button>
-      </div>
-      <div id="scouting-list" class="space-y-3"></div>
-    </section>
-  </main>
-
-  <!-- ==================== ALT NAVİGASYON ==================== -->
-  <nav class="fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-md border-t border-main">
-    <div class="max-w-4xl mx-auto px-1.5 py-1.5 grid grid-cols-6 gap-1">
-      <button type="button" data-tab="matches" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-extrabold transition">
-        <span class="text-base leading-none mb-0.5">⏱️</span><span>Maçlar</span>
-      </button>
-      <button type="button" data-tab="batteries" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-extrabold transition">
-        <span class="text-base leading-none mb-0.5">🔋</span><span>Piller</span>
-      </button>
-      <button type="button" data-tab="repairs" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-extrabold transition">
-        <span class="text-base leading-none mb-0.5">🔧</span><span>Tamir</span>
-      </button>
-      <button type="button" data-tab="checklists" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-extrabold transition">
-        <span class="text-base leading-none mb-0.5">✅</span><span>Kontrol</span>
-      </button>
-      <button type="button" data-tab="inventory" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-extrabold transition">
-        <span class="text-base leading-none mb-0.5">🧰</span><span>Envanter</span>
-      </button>
-      <button type="button" data-tab="scouting" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-extrabold transition">
-        <span class="text-base leading-none mb-0.5">🎯</span><span>Rakipler</span>
-      </button>
-    </div>
-  </nav>
-
-  <!-- ==================== MODALLAR ==================== -->
-
-  <!-- Profil & Yetki Kilidi Modalı -->
-  <div id="modal-profile" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Profil & Yetki Ayarları</h3>
-        <button type="button" data-close-modal="modal-profile" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-profile" action="javascript:void(0)" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Adın Soyadın (Duyuru & Zimmette Görünür)</label>
-          <input id="profile-name" type="text" required placeholder="Örn: Poyraz"
-            class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-crimson" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Görünür Departman / Kategori</label>
-          <select id="profile-role" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-crimson"></select>
-          <p class="text-[11px] text-mut mt-1">Duyuru paylaştığında veya ekipman aldığında bu departman etiketiyle görünürsün.</p>
-        </div>
-
-        <!-- Sadece "Öğretmen / Danışman" seçilince açılan şifre doğrulama alanı -->
-        <div id="teacher-pass-wrapper" class="hidden p-3 rounded-2xl bg-sky-500/10 border border-sky-500/35 space-y-2">
-          <label for="teacher-pass-input" class="block text-xs font-extrabold text-sky-400">🎓 Öğretmen / Danışman Doğrulama Şifresi</label>
-          <input id="teacher-pass-input" type="password" placeholder="Öğretmen şifresini girin"
-            class="w-full px-3 py-2 rounded-xl bg-input border border-sky-500/40 text-xs text-main focus:outline-none focus:border-sky-400" />
-          <p class="text-[11px] text-sec">Öğretmen rolü ve düzenleme yetkisi yalnızca bu şifre doğrulandığında aktif olur.</p>
-        </div>
-
-        <button type="submit" class="w-full py-2.5 rounded-xl btn-crimson font-extrabold text-xs transition active:scale-95">
-          Profili Kaydet
-        </button>
-      </form>
-
-      <!-- Yetki Kilidi (Görevli / 2 Yetkili / Kurucu) -->
-      <div class="pt-3 border-t border-main space-y-2.5">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-extrabold text-main">🔑 Yetki Kilidi (Görevli / Kurucu)</span>
-          <span id="admin-status-pill" class="px-2 py-0.5 rounded-lg text-[10px] font-black bg-elevated text-mut">SALT OKUNUR</span>
-        </div>
-        <p class="text-[11px] text-sec">
-          <strong>Görevli / 2 Yetkili</strong> ve <strong>Kurucu</strong> şifreleri buradan girilir (kendi yarışma kategorin korunur). <strong>Öğretmen</strong> yetkisi için yukarıdan <em>Öğretmen / Danışman</em> rolünü seçin.
-        </p>
-        <div id="admin-login-box" class="flex gap-2">
-          <input id="admin-pass-input" type="password" placeholder="Görevli veya Kurucu şifresi"
-            class="flex-1 px-3 py-2 rounded-xl bg-input border border-main text-xs text-main focus:outline-none focus:border-crimson" />
-          <button id="btn-admin-unlock" type="button" class="px-3.5 py-2 rounded-xl bg-elevated border border-main text-xs font-extrabold text-main hover:border-crimson transition">Aç</button>
-        </div>
-        <div id="admin-unlocked-box" class="hidden space-y-2.5">
-          <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
-            <span id="admin-unlocked-text" class="text-xs font-bold text-emerald-400">Yetki bu cihazda aktif.</span>
-            <button id="btn-admin-lock" type="button" class="px-2.5 py-1 rounded-lg bg-elevated text-[11px] font-bold text-sec hover:text-crimson">Kapat</button>
-          </div>
-          <!-- Sadece Sistem Kurucusuna (Founder) Özel Araçlar -->
-          <div id="founder-tools-box" class="hidden pt-2 space-y-2.5 border-t border-main/60">
-            <div class="text-[11px] font-black text-amber-400">👑 Kurucu Araçları</div>
-            <div>
-              <label class="block text-[11px] font-bold text-sec mb-1">Okul / Takım Logosu Güncelle</label>
-              <input id="input-logo-file" type="file" accept="image/*" class="w-full text-xs text-sec file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-elevated file:text-main file:font-bold" />
-            </div>
-            <button id="btn-clear-done-matches" type="button" class="w-full py-2 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 text-[11px] font-extrabold hover:bg-rose-500/25 transition">
-              Biten Tüm Maçları Temizle
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Duyuru Ekle Modalı -->
-  <div id="modal-ann" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Yeni Duyuru Paylaş</h3>
-        <button type="button" data-close-modal="modal-ann" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-ann" action="javascript:void(0)" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Duyuru Metni</label>
-          <textarea id="ann-text" rows="3" required placeholder="Örn: Mega Futro 2. robot için tornavida lazım..."
-            class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main focus:outline-none focus:border-crimson"></textarea>
-        </div>
-        <div class="flex items-center gap-2">
-          <input id="ann-urgent" type="checkbox" class="w-4 h-4 accent-rose-600 rounded" />
-          <label for="ann-urgent" class="text-xs font-bold text-crimson">Acil Duyuru Olarak İşaretle</label>
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl btn-crimson font-extrabold text-xs transition active:scale-95">Duyuruyu Yayınla</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Maç Ekle Modalı -->
-  <div id="modal-match" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Yeni Maç Ekle</h3>
-        <button type="button" data-close-modal="modal-match" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-match" action="javascript:void(0)" class="space-y-3">
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="match-category" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Saat (HH:MM)</label>
-            <input id="match-time" type="time" required class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Bizim Robot / Takım</label>
-          <input id="match-robot" type="text" required placeholder="Örn: KOSBİ_TT_FUTRO_5"
-            class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Rakip (Opsiyonel)</label>
-            <input id="match-opponent" type="text" placeholder="Örn: ÇALI_6"
-              class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Saha / Pist</label>
-            <input id="match-field" type="text" required placeholder="Örn: SAHA 2"
-              class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl btn-crimson font-extrabold text-xs transition active:scale-95">Maçı Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Pil Ekle Modalı -->
-  <div id="modal-battery" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Yeni Pil Ekle</h3>
-        <button type="button" data-close-modal="modal-battery" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-battery" action="javascript:void(0)" class="space-y-3">
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Pil Kodu</label>
-            <input id="bat-name" type="text" required placeholder="Örn: 3S-01" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="bat-category" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></select>
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Voltaj (V)</label>
-            <input id="bat-voltage" type="text" placeholder="12.6V" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Durum</label>
-            <select id="bat-status" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main">
-              <option value="full">Dolu (Hazır)</option>
-              <option value="in_robot">Robotta</option>
-              <option value="charging">Şarjda</option>
-              <option value="empty">Boş</option>
-            </select>
-          </div>
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl btn-crimson font-extrabold text-xs">Pili Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Pil Hızlı Voltaj Güncelleme Modalı -->
-  <div id="modal-voltage" class="modal-backdrop hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-xs rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-3">
-      <div class="flex items-center justify-between">
-        <h3 id="voltage-modal-title" class="text-sm font-black text-main">Voltaj Güncelle</h3>
-        <button type="button" data-close-modal="modal-voltage" class="w-7 h-7 rounded-xl bg-elevated text-sec hover:text-main font-bold text-xs">✕</button>
-      </div>
-      <form id="form-voltage" action="javascript:void(0)" class="space-y-3">
-        <input id="input-edit-voltage" type="text" required placeholder="Örn: 12.4V"
-          class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-center text-base font-black text-main focus:outline-none focus:border-crimson" />
-        <button type="submit" class="w-full py-2.5 rounded-xl btn-crimson font-extrabold text-xs">Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Tamir Ekle Modalı -->
-  <div id="modal-repair" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Arıza Kaydı Oluştur</h3>
-        <button type="button" data-close-modal="modal-repair" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-repair" action="javascript:void(0)" class="space-y-3">
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="rep-category" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Öncelik</label>
-            <select id="rep-priority" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main">
-              <option value="high">Acil</option>
-              <option value="medium" selected>Orta</option>
-              <option value="low">Normal</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Robot Adı</label>
-          <input id="rep-robot" type="text" required placeholder="Örn: Futro-5" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Arıza Açıklaması</label>
-          <textarea id="rep-issue" rows="2" required placeholder="Örn: Sağ motor sürücüsü ısınıyor" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></textarea>
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl btn-crimson font-extrabold text-xs">Arızayı Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Robot Bazlı Muayene & Kontrol Maddesi Modalı -->
-  <div id="modal-check" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 id="check-modal-title" class="text-base font-black text-main">Robot Muayenesi Ekle</h3>
-        <button type="button" data-close-modal="modal-check" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-check" action="javascript:void(0)" class="space-y-3">
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="chk-category" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Robot Adı</label>
-            <input id="chk-robot" type="text" required placeholder="Örn: Futro-1" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Özel Kontrol Maddesi (Opsiyonel)</label>
-          <input id="chk-title" type="text" placeholder="Örn: Şut mekanizması pimi kontrol edildi" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-elevated/60 border border-main cursor-pointer">
-          <input id="chk-load-defaults" type="checkbox" checked class="mt-0.5 w-4 h-4 accent-rose-600 rounded" />
-          <span class="text-xs text-main font-semibold leading-snug">
-            Seçili kategorinin <strong>varsayılan kontrol listesini</strong> bu robota otomatik ekle
-          </span>
-        </label>
-        <button type="submit" class="w-full py-3 rounded-xl btn-crimson font-extrabold text-xs transition active:scale-95">Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Envanter Modalı -->
-  <div id="modal-inv" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Ekipman / Alet Ekle</h3>
-        <button type="button" data-close-modal="modal-inv" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-inv" action="javascript:void(0)" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Ekipman Adı</label>
-          <input id="inv-name" type="text" required placeholder="Örn: Havya İstasyonu" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Şu An Kimde? (Boşsa Pit Masasında)</label>
-          <input id="inv-holder" type="text" placeholder="Örn: Ahmet (Mega Futro)" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl btn-crimson font-extrabold text-xs">Ekipmanı Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Rakip Analizi Modalı -->
-  <div id="modal-scout" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Rakip Analizi Ekle</h3>
-        <button type="button" data-close-modal="modal-scout" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <form id="form-scout" action="javascript:void(0)" class="space-y-3">
-        <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Kategori</label>
-            <select id="scout-category" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-sec mb-1">Rakip Robot / Takım</label>
-            <input id="scout-name" type="text" required placeholder="Örn: ÇALI_6" class="w-full px-3 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Güçlü Yönler</label>
-          <input id="scout-strengths" type="text" placeholder="Örn: Hızlı şut, yüksek tork" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-sec mb-1">Zayıf Yönler / Strateji</label>
-          <textarea id="scout-strategy" rows="2" placeholder="Örn: Dönüşleri yavaş, kanattan baskı kur" class="w-full px-3.5 py-2.5 rounded-xl bg-input border border-main text-sm text-main"></textarea>
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl btn-crimson font-extrabold text-xs">Analizi Kaydet</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Kullanım & Bilgi Modalı -->
-  <div id="modal-help" class="modal-backdrop hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-3 text-xs text-sec max-h-[85vh] overflow-y-auto">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-black text-main">Sistem Hakkında</h3>
-        <button type="button" data-close-modal="modal-help" class="w-8 h-8 rounded-xl bg-elevated text-sec hover:text-main font-bold">✕</button>
-      </div>
-      <div class="rounded-xl bg-crimson-soft border border-crimson/35 p-3 space-y-1">
-        <div class="font-extrabold text-crimson">🔑 Yetki Dağılımı</div>
-        <p class="text-main">Sistemdeki tüm ekleme, duyuru paylaşma, güncelleme ve silme işlemleri sadece <strong>1 Görevli, 2 Yetkili, Öğretmen ve Kurucu</strong> tarafından yapılır. Diğer tüm takım üyeleri verileri canlı olarak <strong>sadece görüntüleme (salt okunur)</strong> modunda takip eder.</p>
-      </div>
-      <div class="rounded-xl bg-input border border-main p-3 space-y-1">
-        <div class="font-extrabold text-main">6 Canlı Sekme</div>
-        <ul class="list-disc pl-4 space-y-0.5">
-          <li><strong class="text-main">Maçlar:</strong> Canlı geri sayım, sesli uyarı ve saha fikstürü.</li>
-          <li><strong class="text-main">Piller:</strong> Voltaj, Dolu, Robotta, Şarjda ve Boş takibi.</li>
-          <li><strong class="text-main">Tamir:</strong> Öncelikli arıza ve onarım kaydı.</li>
-          <li><strong class="text-main">Kontrol:</strong> Her robot için ayrı maç öncesi teknik muayene.</li>
-          <li><strong class="text-main">Envanter:</strong> Ortak alet ve parça zimmeti ("Kimde?").</li>
-          <li><strong class="text-main">Rakipler:</strong> Rakip analizi ve strateji notları.</li>
-        </ul>
-      </div>
-    </div>
-  </div>
-
-  <!-- Özel Onay (Confirm) Modalı -->
-  <div id="modal-confirm" class="modal-backdrop hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-xs rounded-3xl bg-surface border border-main p-5 shadow-2xl space-y-4 text-center">
-      <h3 id="confirm-title" class="text-sm font-black text-main">Emin misiniz?</h3>
-      <p id="confirm-desc" class="text-xs text-sec hidden"></p>
-      <div class="grid grid-cols-2 gap-2">
-        <button id="btn-confirm-cancel" type="button" class="py-2.5 rounded-xl bg-elevated text-xs font-extrabold text-main">Vazgeç</button>
-        <button id="btn-confirm-ok" type="button" class="py-2.5 rounded-xl btn-crimson text-xs font-extrabold">Evet, Onayla</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Toast Bildirimi -->
-  <div id="toast-box" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-300 opacity-0 translate-y-2">
-    <div id="toast-inner" class="px-4 py-2.5 rounded-2xl bg-surface border border-main shadow-2xl text-xs font-extrabold text-main whitespace-nowrap"></div>
-  </div>
-
-  <!-- ==================== JAVASCRIPT & SUPABASE ==================== -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script>
     // ==================== AYARLAR & SABİTLER ====================
     const TEAM_PIN = '352026';
     const OFFICER_PASSWORDS = ['kosbi2026', 'gorevli2026']; // 1 Görevli + 2 Yetkili
     const TEACHER_PASSWORDS = ['ogretmen2026'];             // Öğretmen / Danışman
     const FOUNDER_PASSWORDS = ['kurucu3526', 'poyraz2026']; // Sistem Kurucusu (Tam Yetki)
 
-    const SUPABASE_URL = 'https://evpykrfffvbdifhnlqmk.supabase.co';
-    const SUPABASE_KEY = 'sb_publishable_Lkr4_sJ2x_KIwdxwq6WsKQ_yDA1D2RW';
-    const SUPABASE_TABLE = 'pit_items';
+    // Kendi Firebase proje ayarlarını bu alana gir
+    const firebaseConfig = {
+      apiKey: "FIREBASE_API_KEY",
+      authDomain: "FIREBASE_AUTH_DOMAIN",
+      projectId: "FIREBASE_PROJECT_ID",
+      storageBucket: "FIREBASE_STORAGE_BUCKET",
+      messagingSenderId: "FIREBASE_MESSAGING_SENDER_ID",
+      appId: "FIREBASE_APP_ID"
+    };
 
-    // Supabase istemcisini önizleme (iframe) ve tarayıcı kilit kısıtlamalarına karşı güvenli şekilde başlat
-    let sb = null;
-    try {
-      if (window.supabase && typeof window.supabase.createClient === 'function') {
-        sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
-          auth: {
-            persistSession: false,
-            autoRefreshToken: false,
-            detectSessionInUrl: false,
-            lock: async (_name, _acquireTimeout, fn) => await fn()
-          }
-        });
-      }
-    } catch (initErr) {
-      console.warn('Supabase başlatma uyarısı:', initErr);
-    }
-
-    // Mevcut veritabanı çağrılarını bozmadan Supabase'e yönlendiren yardımcı katman
-    const db = null;
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
     const SYNC_COLLECTIONS = ['announcements', 'matches', 'batteries', 'repairs', 'checklists', 'inventory', 'scouting'];
-
-    function collection(_db, colName) {
-      return { col: colName };
-    }
-
-    function doc(_db, colName, id) {
-      return { col: colName, id };
-    }
-
-    function makeRecordId(colName) {
-      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-        return `${colName}_${window.crypto.randomUUID()}`;
-      }
-      return `${colName}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    }
-
-    function rerenderCollection(colName) {
-      if (colName === 'announcements') renderAnnouncements();
-      else if (colName === 'matches') { renderMatches(); renderSummaryBar(); }
-      else if (colName === 'batteries') { renderBatteries(); renderSummaryBar(); }
-      else if (colName === 'repairs') { renderRepairs(); renderSummaryBar(); }
-      else if (colName === 'checklists') { renderChecklists(); renderSummaryBar(); }
-      else if (colName === 'inventory') renderInventory();
-      else if (colName === 'scouting') renderScouting();
-    }
-
-    function applyLocalUpsert(colName, id, itemData) {
-      if (colName === 'settings' && id === 'branding') {
-        applyLogo(itemData?.logoDataUrl || '');
-        return;
-      }
-      if (!SYNC_COLLECTIONS.includes(colName)) return;
-      const record = { id, ...(itemData || {}) };
-      const list = state[colName];
-      const idx = list.findIndex(x => x.id === id);
-      if (idx >= 0) list[idx] = record;
-      else list.push(record);
-      rerenderCollection(colName);
-    }
-
-    function applyLocalDelete(id, colHint = null) {
-      if (id === 'branding' && (!colHint || colHint === 'settings')) {
-        applyLogo('');
-        return;
-      }
-      const targets = colHint && SYNC_COLLECTIONS.includes(colHint) ? [colHint] : SYNC_COLLECTIONS;
-      targets.forEach(colName => {
-        const prevLen = state[colName].length;
-        state[colName] = state[colName].filter(x => x.id !== id);
-        if (state[colName].length !== prevLen) rerenderCollection(colName);
-      });
-    }
-
-    async function addDoc(colRef, payload) {
-      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
-      const id = makeRecordId(colRef.col);
-      const clean = { ...(payload || {}) };
-      delete clean.id;
-      const { error } = await sb
-        .from(SUPABASE_TABLE)
-        .insert({ id, col: colRef.col, data: clean, updated_at: Date.now() });
-      if (error) throw error;
-      applyLocalUpsert(colRef.col, id, clean);
-      return { id };
-    }
-
-    async function setDoc(ref, payload) {
-      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
-      const clean = { ...(payload || {}) };
-      delete clean.id;
-      const { error } = await sb
-        .from(SUPABASE_TABLE)
-        .upsert({ id: ref.id, col: ref.col, data: clean, updated_at: Date.now() });
-      if (error) throw error;
-      applyLocalUpsert(ref.col, ref.id, clean);
-    }
-
-    async function updateDoc(ref, patch) {
-      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
-      const { data: row, error: fetchErr } = await sb
-        .from(SUPABASE_TABLE)
-        .select('data')
-        .eq('id', ref.id)
-        .eq('col', ref.col)
-        .maybeSingle();
-      if (fetchErr) throw fetchErr;
-      if (!row) throw new Error('Güncellenecek kayıt bulunamadı');
-      const nextData = { ...(row.data || {}), ...(patch || {}) };
-      delete nextData.id;
-      const { error } = await sb
-        .from(SUPABASE_TABLE)
-        .update({ data: nextData, updated_at: Date.now() })
-        .eq('id', ref.id)
-        .eq('col', ref.col);
-      if (error) throw error;
-      applyLocalUpsert(ref.col, ref.id, nextData);
-    }
-
-    async function deleteDoc(ref) {
-      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
-      const { error } = await sb
-        .from(SUPABASE_TABLE)
-        .delete()
-        .eq('id', ref.id)
-        .eq('col', ref.col);
-      if (error) throw error;
-      applyLocalDelete(ref.id, ref.col);
-    }
 
     const CATEGORIES = ['Tümü', 'Mega Futro', 'Hızlı Çizgi', 'Arazi', 'Sumo', 'Tenis', 'Diğer'];
     const FORM_CATEGORIES = CATEGORIES.filter(c => c !== 'Tümü');
@@ -895,18 +93,28 @@
       'Yedek XT60 & Jumper Kablolar'
     ];
 
+    function safeStorageGet(key) {
+      try { return localStorage.getItem(key); } catch (_) { return null; }
+    }
+    function safeStorageSet(key, val) {
+      try { localStorage.setItem(key, val); } catch (_) {}
+    }
+    function safeStorageRemove(key) {
+      try { localStorage.removeItem(key); } catch (_) {}
+    }
+
     function loadSavedAuthLevel() {
-      const saved = localStorage.getItem('pit_auth_level');
-      const savedRole = localStorage.getItem('pit_user_role') || 'Mega Futro';
+      const saved = safeStorageGet('pit_auth_level');
+      const savedRole = safeStorageGet('pit_user_role') || 'Mega Futro';
       if (saved === 'founder' || saved === 'officer') return saved;
       if (saved === 'teacher') return savedRole === 'Öğretmen' ? 'teacher' : 'none';
-      if (localStorage.getItem('pit_is_admin') === '1') return 'officer';
+      if (safeStorageGet('pit_is_admin') === '1') return 'officer';
       return 'none';
     }
 
     function loadSavedUserRole() {
-      const savedRole = localStorage.getItem('pit_user_role') || 'Mega Futro';
-      const savedAuth = localStorage.getItem('pit_auth_level');
+      const savedRole = safeStorageGet('pit_user_role') || 'Mega Futro';
+      const savedAuth = safeStorageGet('pit_auth_level');
       if (savedRole === 'Öğretmen' && savedAuth !== 'teacher' && savedAuth !== 'founder') {
         return 'Mega Futro';
       }
@@ -926,7 +134,7 @@
       editingVoltageBatId: null,
       submittingCheck: false,
       loadingDefaultInv: false,
-      userName: localStorage.getItem('pit_user_name') || '',
+      userName: safeStorageGet('pit_user_name') || '',
       userRole: loadSavedUserRole(),
       authLevel: loadSavedAuthLevel(), // 'none' | 'officer' | 'teacher' | 'founder'
       announcements: [],
@@ -1038,7 +246,7 @@
         if (successMsg) showToast(successMsg);
         return true;
       } catch (err) {
-        console.warn('Veritabanı işlem uyarısı:', err);
+        console.warn('Firestore işlem uyarısı:', err);
         const detail = err?.message ? ` (${err.message})` : '';
         showToast(`İşlem başarısız oldu${detail}`, 'error');
         return false;
@@ -1073,7 +281,7 @@
       const dot = document.getElementById('sync-dot');
       if (!dot) return;
       dot.className = `w-2 h-2 rounded-full shrink-0 ${connected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`;
-      dot.title = connected ? 'Canlı Senkronize' : 'Bağlanıyor...';
+      dot.title = connected ? 'Canlı Senkronize (Firebase)' : 'Bağlanıyor...';
     }
 
     function applyLogo(dataUrl) {
@@ -1120,14 +328,14 @@
 
     // ==================== PIN & BAŞLANGIÇ ====================
     const pinOverlay = document.getElementById('pin-overlay');
-    if (localStorage.getItem('pit_pin_ok') === '1') {
+    if (safeStorageGet('pit_pin_ok') === '1') {
       pinOverlay.classList.add('hidden');
     }
     document.getElementById('form-pin').addEventListener('submit', (e) => {
       e.preventDefault();
       const val = document.getElementById('input-pin').value.trim();
       if (val === TEAM_PIN) {
-        localStorage.setItem('pit_pin_ok', '1');
+        safeStorageSet('pit_pin_ok', '1');
         document.getElementById('pin-error').classList.add('hidden');
         pinOverlay.classList.add('hidden');
         if (!state.userName) openProfileModal();
@@ -1142,9 +350,9 @@
       document.documentElement.classList.toggle('dark', isDark);
       document.getElementById('icon-sun').classList.toggle('hidden', !isDark);
       document.getElementById('icon-moon').classList.toggle('hidden', isDark);
-      localStorage.setItem('pit_theme', isDark ? 'dark' : 'light');
+      safeStorageSet('pit_theme', isDark ? 'dark' : 'light');
     }
-    applyTheme(localStorage.getItem('pit_theme') || 'dark');
+    applyTheme(safeStorageGet('pit_theme') || 'dark');
     document.getElementById('btn-theme').addEventListener('click', () => {
       applyTheme(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
     });
@@ -1292,19 +500,19 @@
             return;
           }
           state.authLevel = 'teacher';
-          localStorage.setItem('pit_auth_level', 'teacher');
-          localStorage.removeItem('pit_is_admin');
+          safeStorageSet('pit_auth_level', 'teacher');
+          safeStorageRemove('pit_is_admin');
         }
       } else if (state.authLevel === 'teacher') {
         state.authLevel = 'none';
-        localStorage.removeItem('pit_auth_level');
-        localStorage.removeItem('pit_is_admin');
+        safeStorageRemove('pit_auth_level');
+        safeStorageRemove('pit_is_admin');
       }
 
       state.userName = nextName;
       state.userRole = nextRole;
-      localStorage.setItem('pit_user_name', state.userName);
-      localStorage.setItem('pit_user_role', state.userRole);
+      safeStorageSet('pit_user_name', state.userName);
+      safeStorageSet('pit_user_role', state.userRole);
       document.getElementById('teacher-pass-input').value = '';
       updateHeaderRole();
       document.getElementById('modal-profile').classList.add('hidden');
@@ -1315,16 +523,16 @@
       const pass = document.getElementById('admin-pass-input').value.trim();
       if (FOUNDER_PASSWORDS.includes(pass)) {
         state.authLevel = 'founder';
-        localStorage.setItem('pit_auth_level', 'founder');
-        localStorage.removeItem('pit_is_admin');
+        safeStorageSet('pit_auth_level', 'founder');
+        safeStorageRemove('pit_is_admin');
         document.getElementById('admin-pass-input').value = '';
         updateHeaderRole();
         syncTeacherPassField();
         showToast('Sistem Kurucusu yetkisi açıldı');
       } else if (OFFICER_PASSWORDS.includes(pass)) {
         state.authLevel = 'officer';
-        localStorage.setItem('pit_auth_level', 'officer');
-        localStorage.removeItem('pit_is_admin');
+        safeStorageSet('pit_auth_level', 'officer');
+        safeStorageRemove('pit_is_admin');
         document.getElementById('admin-pass-input').value = '';
         updateHeaderRole();
         syncTeacherPassField();
@@ -1339,11 +547,11 @@
     document.getElementById('btn-admin-lock').addEventListener('click', () => {
       const wasTeacher = state.authLevel === 'teacher' || state.userRole === 'Öğretmen';
       state.authLevel = 'none';
-      localStorage.removeItem('pit_auth_level');
-      localStorage.removeItem('pit_is_admin');
+      safeStorageRemove('pit_auth_level');
+      safeStorageRemove('pit_is_admin');
       if (wasTeacher) {
         state.userRole = 'Mega Futro';
-        localStorage.setItem('pit_user_role', state.userRole);
+        safeStorageSet('pit_user_role', state.userRole);
         document.getElementById('profile-role').value = state.userRole;
       }
       updateHeaderRole();
@@ -2371,111 +1579,45 @@
       renderScouting();
     }
 
-    // ==================== SUPABASE CANLI SENKRONİZASYON (REALTIME) ====================
-    let isFetchingAll = false;
-    let realtimeConnected = false;
-    let fallbackSyncTimer = null;
-
-    async function fetchAllData(silent = false) {
-      if (!sb || isFetchingAll) return;
-      isFetchingAll = true;
-      try {
-        const { data, error } = await sb
-          .from(SUPABASE_TABLE)
-          .select('id, col, data');
-        if (error) throw error;
-
-        const buckets = {
-          announcements: [],
-          matches: [],
-          batteries: [],
-          repairs: [],
-          checklists: [],
-          inventory: [],
-          scouting: []
-        };
-        let logoUrl = '';
-
-        (data || []).forEach(row => {
-          if (row.col === 'settings' && row.id === 'branding') {
-            logoUrl = row.data?.logoDataUrl || '';
-          } else if (buckets[row.col]) {
-            buckets[row.col].push({ id: row.id, ...(row.data || {}) });
-          }
-        });
-
-        SYNC_COLLECTIONS.forEach(colName => {
-          state[colName] = buckets[colName];
-        });
-        applyLogo(logoUrl);
-        renderAnnouncements();
-        renderAll();
-        setSyncStatus(true);
-      } catch (err) {
-        console.warn('Supabase veri okuma uyarısı:', err);
-        setSyncStatus(false);
-        if (!silent) {
-          const detail = err?.message ? ` (${err.message})` : '';
-          showToast(`Veritabanına bağlanılamadı${detail}`, 'error');
-        }
-      } finally {
-        isFetchingAll = false;
-      }
-    }
-
+    // ==================== FIRESTORE CANLI DİNLEYİCİLER ====================
     function startListeners() {
       setSyncStatus(false);
-      if (!sb) {
-        showToast('Supabase kütüphanesi yüklenemedi.', 'error');
-        return;
-      }
 
-      // İlk yüklemede tüm kayıtları tek istekte çek
-      fetchAllData();
+      onSnapshot(doc(db, 'settings', 'branding'), (snap) => {
+        applyLogo(snap.exists() ? (snap.data().logoDataUrl || '') : '');
+      }, () => {});
 
-      // Yeni ekleme, güncelleme ve silmeleri WebSocket üzerinden canlı takip et
-      try {
-        sb.channel('pit-items-live')
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: SUPABASE_TABLE },
-            (payload) => {
-              if (payload.eventType === 'DELETE') {
-                if (payload.old && payload.old.id) {
-                  applyLocalDelete(payload.old.id);
-                }
-              } else if (payload.new && payload.new.id && payload.new.col) {
-                applyLocalUpsert(payload.new.col, payload.new.id, payload.new.data || {});
-              }
+      SYNC_COLLECTIONS.forEach(colName => {
+        const q = query(collection(db, colName), orderBy('createdAt', 'desc'));
+        onSnapshot(
+          q,
+          (snap) => {
+            state[colName] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            setSyncStatus(true);
+            if (colName === 'announcements') renderAnnouncements();
+            else {
+              renderSummaryBar();
+              if (colName === 'matches') renderMatches();
+              else if (colName === 'batteries') renderBatteries();
+              else if (colName === 'repairs') renderRepairs();
+              else if (colName === 'checklists') renderChecklists();
+              else if (colName === 'inventory') renderInventory();
+              else if (colName === 'scouting') renderScouting();
             }
-          )
-          .subscribe((status, err) => {
-            if (status === 'SUBSCRIBED') {
-              realtimeConnected = true;
+          },
+          () => {
+            onSnapshot(collection(db, colName), (snap) => {
+              state[colName] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
               setSyncStatus(true);
-            } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-              realtimeConnected = false;
-              if (err) console.warn('Realtime kanal uyarısı:', err);
-            }
-          });
-      } catch (rtErr) {
-        realtimeConnected = false;
-        console.warn('Realtime başlatma uyarısı:', rtErr);
-      }
-
-      // WebSocket önizleme ortamında veya zayıf ağda düşerse veriyi sessizce güncel tut
-      clearInterval(fallbackSyncTimer);
-      fallbackSyncTimer = setInterval(() => {
-        if (!realtimeConnected && document.visibilityState === 'visible') {
-          fetchAllData(true);
-        }
-      }, 15000);
-
-      // Ekran kilidi açıldığında veya internet geri geldiğinde listeyi tazele
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') fetchAllData(true);
+              renderAnnouncements();
+              renderAll();
+            }, (err) => {
+              console.warn(`Firestore dinleyici hatası (${colName}):`, err);
+              setSyncStatus(false);
+            });
+          }
+        );
       });
-      window.addEventListener('online', () => fetchAllData(true));
     }
 
     // ==================== UYGULAMA BAŞLATMA ====================
