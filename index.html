@@ -694,27 +694,147 @@
     <div id="toast-inner" class="px-4 py-2.5 rounded-2xl bg-surface border border-main shadow-2xl text-xs font-extrabold text-main whitespace-nowrap"></div>
   </div>
 
-  <!-- ==================== JAVASCRIPT & FIREBASE ==================== -->
-  <script type="module">
-    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-    import {
-      getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot
-    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-
+  <!-- ==================== JAVASCRIPT & SUPABASE ==================== -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
     // ==================== AYARLAR & SABİTLER ====================
     const TEAM_PIN = '352026';
     const OFFICER_PASSWORDS = ['kosbi2026', 'gorevli2026']; // 1 Görevli + 2 Yetkili
     const TEACHER_PASSWORDS = ['ogretmen2026'];             // Öğretmen / Danışman
     const FOUNDER_PASSWORDS = ['kurucu3526', 'poyraz2026']; // Sistem Kurucusu (Tam Yetki)
 
-    const firebaseConfig = {
-      apiKey: 'AIzaSyDqHDAEq1fI-UPv3Ud0EJtelJVFN-ZtGt8',
-      authDomain: 'iztech-pit-takip.firebaseapp.com',
-      projectId: 'iztech-pit-takip'
-    };
+    const SUPABASE_URL = 'https://evpykrfffvbdifhnlqmk.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_Lkr4_sJ2x_KIwdxwq6WsKQ_yDA1D2RW';
+    const SUPABASE_TABLE = 'pit_items';
 
-    const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app);
+    // Supabase istemcisini önizleme (iframe) ve tarayıcı kilit kısıtlamalarına karşı güvenli şekilde başlat
+    let sb = null;
+    try {
+      if (window.supabase && typeof window.supabase.createClient === 'function') {
+        sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+            lock: async (_name, _acquireTimeout, fn) => await fn()
+          }
+        });
+      }
+    } catch (initErr) {
+      console.warn('Supabase başlatma uyarısı:', initErr);
+    }
+
+    // Mevcut veritabanı çağrılarını bozmadan Supabase'e yönlendiren yardımcı katman
+    const db = null;
+    const SYNC_COLLECTIONS = ['announcements', 'matches', 'batteries', 'repairs', 'checklists', 'inventory', 'scouting'];
+
+    function collection(_db, colName) {
+      return { col: colName };
+    }
+
+    function doc(_db, colName, id) {
+      return { col: colName, id };
+    }
+
+    function makeRecordId(colName) {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return `${colName}_${window.crypto.randomUUID()}`;
+      }
+      return `${colName}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    function rerenderCollection(colName) {
+      if (colName === 'announcements') renderAnnouncements();
+      else if (colName === 'matches') { renderMatches(); renderSummaryBar(); }
+      else if (colName === 'batteries') { renderBatteries(); renderSummaryBar(); }
+      else if (colName === 'repairs') { renderRepairs(); renderSummaryBar(); }
+      else if (colName === 'checklists') { renderChecklists(); renderSummaryBar(); }
+      else if (colName === 'inventory') renderInventory();
+      else if (colName === 'scouting') renderScouting();
+    }
+
+    function applyLocalUpsert(colName, id, itemData) {
+      if (colName === 'settings' && id === 'branding') {
+        applyLogo(itemData?.logoDataUrl || '');
+        return;
+      }
+      if (!SYNC_COLLECTIONS.includes(colName)) return;
+      const record = { id, ...(itemData || {}) };
+      const list = state[colName];
+      const idx = list.findIndex(x => x.id === id);
+      if (idx >= 0) list[idx] = record;
+      else list.push(record);
+      rerenderCollection(colName);
+    }
+
+    function applyLocalDelete(id, colHint = null) {
+      if (id === 'branding' && (!colHint || colHint === 'settings')) {
+        applyLogo('');
+        return;
+      }
+      const targets = colHint && SYNC_COLLECTIONS.includes(colHint) ? [colHint] : SYNC_COLLECTIONS;
+      targets.forEach(colName => {
+        const prevLen = state[colName].length;
+        state[colName] = state[colName].filter(x => x.id !== id);
+        if (state[colName].length !== prevLen) rerenderCollection(colName);
+      });
+    }
+
+    async function addDoc(colRef, payload) {
+      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
+      const id = makeRecordId(colRef.col);
+      const clean = { ...(payload || {}) };
+      delete clean.id;
+      const { error } = await sb
+        .from(SUPABASE_TABLE)
+        .insert({ id, col: colRef.col, data: clean, updated_at: Date.now() });
+      if (error) throw error;
+      applyLocalUpsert(colRef.col, id, clean);
+      return { id };
+    }
+
+    async function setDoc(ref, payload) {
+      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
+      const clean = { ...(payload || {}) };
+      delete clean.id;
+      const { error } = await sb
+        .from(SUPABASE_TABLE)
+        .upsert({ id: ref.id, col: ref.col, data: clean, updated_at: Date.now() });
+      if (error) throw error;
+      applyLocalUpsert(ref.col, ref.id, clean);
+    }
+
+    async function updateDoc(ref, patch) {
+      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
+      const { data: row, error: fetchErr } = await sb
+        .from(SUPABASE_TABLE)
+        .select('data')
+        .eq('id', ref.id)
+        .eq('col', ref.col)
+        .maybeSingle();
+      if (fetchErr) throw fetchErr;
+      if (!row) throw new Error('Güncellenecek kayıt bulunamadı');
+      const nextData = { ...(row.data || {}), ...(patch || {}) };
+      delete nextData.id;
+      const { error } = await sb
+        .from(SUPABASE_TABLE)
+        .update({ data: nextData, updated_at: Date.now() })
+        .eq('id', ref.id)
+        .eq('col', ref.col);
+      if (error) throw error;
+      applyLocalUpsert(ref.col, ref.id, nextData);
+    }
+
+    async function deleteDoc(ref) {
+      if (!sb) throw new Error('Supabase istemcisi yüklenemedi');
+      const { error } = await sb
+        .from(SUPABASE_TABLE)
+        .delete()
+        .eq('id', ref.id)
+        .eq('col', ref.col);
+      if (error) throw error;
+      applyLocalDelete(ref.id, ref.col);
+    }
 
     const CATEGORIES = ['Tümü', 'Mega Futro', 'Hızlı Çizgi', 'Arazi', 'Sumo', 'Tenis', 'Diğer'];
     const FORM_CATEGORIES = CATEGORIES.filter(c => c !== 'Tümü');
@@ -918,8 +1038,9 @@
         if (successMsg) showToast(successMsg);
         return true;
       } catch (err) {
-        console.error(err);
-        showToast('İşlem başarısız oldu. Bağlantıyı kontrol edin.', 'error');
+        console.warn('Veritabanı işlem uyarısı:', err);
+        const detail = err?.message ? ` (${err.message})` : '';
+        showToast(`İşlem başarısız oldu${detail}`, 'error');
         return false;
       }
     }
@@ -1175,7 +1296,6 @@
           localStorage.removeItem('pit_is_admin');
         }
       } else if (state.authLevel === 'teacher') {
-        // Başka bir kategori seçildiyse öğretmen yetkisi otomatik kapatılır
         state.authLevel = 'none';
         localStorage.removeItem('pit_auth_level');
         localStorage.removeItem('pit_is_admin');
@@ -2251,55 +2371,111 @@
       renderScouting();
     }
 
-    // ==================== FIRESTORE CANLI DİNLEYİCİLER ====================
+    // ==================== SUPABASE CANLI SENKRONİZASYON (REALTIME) ====================
+    let isFetchingAll = false;
+    let realtimeConnected = false;
+    let fallbackSyncTimer = null;
+
+    async function fetchAllData(silent = false) {
+      if (!sb || isFetchingAll) return;
+      isFetchingAll = true;
+      try {
+        const { data, error } = await sb
+          .from(SUPABASE_TABLE)
+          .select('id, col, data');
+        if (error) throw error;
+
+        const buckets = {
+          announcements: [],
+          matches: [],
+          batteries: [],
+          repairs: [],
+          checklists: [],
+          inventory: [],
+          scouting: []
+        };
+        let logoUrl = '';
+
+        (data || []).forEach(row => {
+          if (row.col === 'settings' && row.id === 'branding') {
+            logoUrl = row.data?.logoDataUrl || '';
+          } else if (buckets[row.col]) {
+            buckets[row.col].push({ id: row.id, ...(row.data || {}) });
+          }
+        });
+
+        SYNC_COLLECTIONS.forEach(colName => {
+          state[colName] = buckets[colName];
+        });
+        applyLogo(logoUrl);
+        renderAnnouncements();
+        renderAll();
+        setSyncStatus(true);
+      } catch (err) {
+        console.warn('Supabase veri okuma uyarısı:', err);
+        setSyncStatus(false);
+        if (!silent) {
+          const detail = err?.message ? ` (${err.message})` : '';
+          showToast(`Veritabanına bağlanılamadı${detail}`, 'error');
+        }
+      } finally {
+        isFetchingAll = false;
+      }
+    }
+
     function startListeners() {
       setSyncStatus(false);
+      if (!sb) {
+        showToast('Supabase kütüphanesi yüklenemedi.', 'error');
+        return;
+      }
 
-      onSnapshot(doc(db, 'settings', 'branding'), (snap) => {
-        setSyncStatus(true);
-        applyLogo(snap.exists() ? (snap.data().logoDataUrl || '') : '');
-      }, () => setSyncStatus(false));
+      // İlk yüklemede tüm kayıtları tek istekte çek
+      fetchAllData();
 
-      onSnapshot(collection(db, 'announcements'), (snap) => {
-        setSyncStatus(true);
-        state.announcements = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderAnnouncements();
+      // Yeni ekleme, güncelleme ve silmeleri WebSocket üzerinden canlı takip et
+      try {
+        sb.channel('pit-items-live')
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: SUPABASE_TABLE },
+            (payload) => {
+              if (payload.eventType === 'DELETE') {
+                if (payload.old && payload.old.id) {
+                  applyLocalDelete(payload.old.id);
+                }
+              } else if (payload.new && payload.new.id && payload.new.col) {
+                applyLocalUpsert(payload.new.col, payload.new.id, payload.new.data || {});
+              }
+            }
+          )
+          .subscribe((status, err) => {
+            if (status === 'SUBSCRIBED') {
+              realtimeConnected = true;
+              setSyncStatus(true);
+            } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+              realtimeConnected = false;
+              if (err) console.warn('Realtime kanal uyarısı:', err);
+            }
+          });
+      } catch (rtErr) {
+        realtimeConnected = false;
+        console.warn('Realtime başlatma uyarısı:', rtErr);
+      }
+
+      // WebSocket önizleme ortamında veya zayıf ağda düşerse veriyi sessizce güncel tut
+      clearInterval(fallbackSyncTimer);
+      fallbackSyncTimer = setInterval(() => {
+        if (!realtimeConnected && document.visibilityState === 'visible') {
+          fetchAllData(true);
+        }
+      }, 15000);
+
+      // Ekran kilidi açıldığında veya internet geri geldiğinde listeyi tazele
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') fetchAllData(true);
       });
-
-      onSnapshot(collection(db, 'matches'), (snap) => {
-        setSyncStatus(true);
-        state.matches = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderMatches();
-        renderSummaryBar();
-      });
-
-      onSnapshot(collection(db, 'batteries'), (snap) => {
-        state.batteries = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderBatteries();
-        renderSummaryBar();
-      });
-
-      onSnapshot(collection(db, 'repairs'), (snap) => {
-        state.repairs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderRepairs();
-        renderSummaryBar();
-      });
-
-      onSnapshot(collection(db, 'checklists'), (snap) => {
-        state.checklists = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderChecklists();
-        renderSummaryBar();
-      });
-
-      onSnapshot(collection(db, 'inventory'), (snap) => {
-        state.inventory = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderInventory();
-      });
-
-      onSnapshot(collection(db, 'scouting'), (snap) => {
-        state.scouting = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderScouting();
-      });
+      window.addEventListener('online', () => fetchAllData(true));
     }
 
     // ==================== UYGULAMA BAŞLATMA ====================
