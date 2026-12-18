@@ -397,6 +397,7 @@
             <option value="Arazi">Arazi</option>
             <option value="Sumo">Sumo</option>
             <option value="Mini Sumo">Mini Sumo</option>
+            <option value="Tenis">Tenis</option>
             <option value="Öğretmen">Öğretmen / Danışman</option>
           </select>
         </div>
@@ -467,6 +468,7 @@
             <option value="Arazi">Arazi</option>
             <option value="Sumo">Sumo</option>
             <option value="Mini Sumo">Mini Sumo</option>
+            <option value="Tenis">Tenis</option>
           </select>
         </div>
         <div>
@@ -499,6 +501,7 @@
               <option value="Arazi">Arazi</option>
               <option value="Sumo">Sumo</option>
               <option value="Mini Sumo">Mini Sumo</option>
+              <option value="Tenis">Tenis</option>
             </select>
           </div>
         </div>
@@ -542,6 +545,7 @@
               <option value="Arazi">Arazi</option>
               <option value="Sumo">Sumo</option>
               <option value="Mini Sumo">Mini Sumo</option>
+              <option value="Tenis">Tenis</option>
             </select>
           </div>
         </div>
@@ -606,6 +610,7 @@
               <option value="Arazi">Arazi</option>
               <option value="Sumo">Sumo</option>
               <option value="Mini Sumo">Mini Sumo</option>
+              <option value="Tenis">Tenis</option>
             </select>
           </div>
         </div>
@@ -647,6 +652,7 @@
               <option value="Arazi">Arazi</option>
               <option value="Sumo">Sumo</option>
               <option value="Mini Sumo">Mini Sumo</option>
+              <option value="Tenis">Tenis</option>
             </select>
           </div>
           <label class="flex items-center gap-2 text-xs text-zinc-400">
@@ -685,6 +691,7 @@
               <option value="Arazi">Arazi</option>
               <option value="Sumo">Sumo</option>
               <option value="Mini Sumo">Mini Sumo</option>
+              <option value="Tenis">Tenis</option>
             </select>
           </div>
           <div>
@@ -761,6 +768,7 @@
               <option value="Arazi">Arazi</option>
               <option value="Sumo">Sumo</option>
               <option value="Mini Sumo">Mini Sumo</option>
+              <option value="Tenis">Tenis</option>
             </select>
           </div>
         </div>
@@ -814,16 +822,10 @@
 
   <!-- ==================== UYGULAMA MANTIĞI (FIREBASE REALTIME DATABASE) ==================== -->
   <script type="module">
-    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-    import {
-      getDatabase,
-      ref,
-      set,
-      remove,
-      onValue
-    } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { getDatabase, ref, onValue, set, remove } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 
-    // ==================== 1. FİREBASE REALTIME DATABASE AYARLARI ====================
+    // ==================== 1. FIREBASE REALTIME DATABASE AYARLARI ====================
     const firebaseConfig = {
       apiKey: "AIzaSyDqHDAEq1fI-UPv3Ud0EJtelJVFN-ZtGt8",
       authDomain: "iztech-pit-takip.firebaseapp.com",
@@ -839,13 +841,14 @@
     const PASS_TEACHER = ['ogretmen2026'];
     const PASS_FOUNDER = ['kurucu3526', 'poyraz2026'];
 
-    const CATEGORIES = ['Tümü', 'Mega Futro', 'Hızlı Çizgi', 'Arazi', 'Sumo', 'Mini Sumo'];
+    const CATEGORIES = ['Tümü', 'Mega Futro', 'Hızlı Çizgi', 'Arazi', 'Sumo', 'Mini Sumo', 'Tenis'];
     const ROLE_COLORS = {
       'Mega Futro': '#f43f5e',
       'Hızlı Çizgi': '#38bdf8',
       'Arazi': '#f59e0b',
       'Sumo': '#a855f7',
       'Mini Sumo': '#10b981',
+      'Tenis': '#84cc16',
       'Öğretmen': '#0ea5e9'
     };
 
@@ -854,7 +857,8 @@
       'Hızlı Çizgi': ['Çizgi sensörleri kalibre edildi', 'Tekerlek silikonları temizlendi', 'Pil voltajı 12.4V+ doğrulandı', 'Start/Stop modülü test edildi'],
       'Arazi': ['Süspansiyon ve tekerlek vidaları sıkı', 'Pil sabitlendi ve kablo korumalı', 'Kumanda menzil ve yön testi yapıldı', 'Şase altı engel kontrolü tamam'],
       'Sumo': ['Ön bıçak / rampa hizası kontrol edildi', 'Rakip ve çizgi sensörleri test edildi', '5 saniye bekleme kodu doğrulandı', 'Ağırlık ve boyut sınırı uygun', 'Tekerlekler temizlendi'],
-      'Mini Sumo': ['5 saniye kuralı ve kumanda start testi', 'Çizgi ve mesafe sensörleri çalışıyor', 'Ağırlık (500g) ve 10x10cm kontrolü', 'Pil dolu ve sabit']
+      'Mini Sumo': ['5 saniye kuralı ve kumanda start testi', 'Çizgi ve mesafe sensörleri çalışıyor', 'Ağırlık (500g) ve 10x10cm kontrolü', 'Pil dolu ve sabit'],
+      'Tenis': ['Top toplama / fırlatma mekanizması test edildi', 'Kamera veya mesafe sensörleri kalibre edildi', 'Pil tam dolu ve cırtla sabit', 'Motor sürücü ve şase vidaları kontrol edildi', 'Başlatma / acil durdurma anahtarı çalışıyor']
     };
 
     const DEFAULT_INVENTORY = [
