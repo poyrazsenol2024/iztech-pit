@@ -62,6 +62,7 @@
           placeholder="Takım PIN kodunu girin"
           class="w-full rounded-2xl bg-zinc-950 border border-zinc-800 px-4 py-3.5 text-center text-lg font-bold tracking-[0.25em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-sm placeholder:text-zinc-500 focus:border-rose-500 focus:outline-none"
         />
+        <p id="pin-kicked-msg" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300">Oturumunuz yönetici tarafından sonlandırıldı. Devam etmek için PIN kodunu tekrar girin.</p>
         <p id="pin-error" class="hidden text-xs font-medium text-rose-400">Hatalı PIN! Lütfen takım şifresini kontrol edin.</p>
         <button
           type="submit"
@@ -324,6 +325,18 @@
       </div>
 
       <div id="inventory-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+
+      <!-- Yönetici Kullanıcı Yönetimi (Sadece Yetkili/Öğretmen/Kurucu Görür) -->
+      <div class="auth-only hidden rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-bold">👥 Sisteme Giren Kullanıcılar</h3>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400">Çıkarılan kullanıcılar anında PIN (352026) ekranına düşer ve şifreyle tekrar girebilir.</p>
+          </div>
+          <span id="admin-users-count" class="shrink-0 rounded-full bg-zinc-200 dark:bg-zinc-800 px-2.5 py-1 text-xs font-bold text-zinc-700 dark:text-zinc-300">0 kişi</span>
+        </div>
+        <div id="admin-users-list" class="space-y-2"></div>
+      </div>
     </section>
 
     <!-- ==================== 6. SEKME: RAKİP ANALİZİ ==================== -->
@@ -402,7 +415,7 @@
           </select>
         </div>
 
-        <!-- Öğretmen Doğrulama Şifresi (Sadece Öğretmen seçilince açılır) -->
+        <!-- Öğretmen Doğrulama Şifresi -->
         <div id="teacher-pass-box" class="hidden rounded-2xl border border-sky-500/40 bg-sky-500/10 p-3 space-y-2">
           <label class="block text-xs font-bold text-sky-400">🎓 Öğretmen Doğrulama Şifresi</label>
           <input id="teacher-pass-input" type="password" placeholder="Öğretmen şifresini girin" class="w-full rounded-xl border border-sky-500/40 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none" />
@@ -934,6 +947,24 @@
       modal.classList.remove('hidden');
     }
 
+    function playAlertBeep() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.45);
+      } catch {}
+    }
+
     // ==================== 3. UYGULAMA DURUMU (STATE) ====================
     const state = {
       activeTab: 'matches',
@@ -957,20 +988,49 @@
         inventory: [],
         scouting: [],
         users: [],
+        kicks: {},
         settings: {}
       }
     };
 
     function canEdit() {
-      return ['staff', 'teacher', 'founder'].includes(state.authLevel);
+      return state.authLevel === 'staff' || state.authLevel === 'teacher' || state.authLevel === 'founder';
     }
+
     function isFounder() {
       return state.authLevel === 'founder';
+    }
+
+    function getAuthLabel() {
+      if (state.authLevel === 'founder') return 'KURUCU';
+      if (state.authLevel === 'teacher') return 'ÖĞRETMEN';
+      if (state.authLevel === 'staff') return 'YETKİLİ';
+      return 'İZLEYİCİ';
+    }
+
+    function getOrCreateDeviceId() {
+      let devId = safeGet('pit_device_id', '');
+      if (!devId) {
+        devId = uid('usr');
+        safeSet('pit_device_id', devId);
+      }
+      return devId;
+    }
+
+    async function syncMyUserDirectory() {
+      if (!state.userName || safeGet('pit_pin_ok') !== '1') return;
+      const devId = getOrCreateDeviceId();
+      await saveRecord('users', devId, {
+        name: state.userName.trim(),
+        role: state.userRole || 'Ekip',
+        lastSeen: Date.now()
+      });
     }
 
     // ==================== 4. REALTIME DATABASE BAĞLANTISI & YEDEK MOD ====================
     let db = null;
     let useFirebase = false;
+    let hasSyncedUserOnce = false;
     const LOCAL_DB_KEY = 'kosbi_pit_local_items_v1';
 
     function setConnectionStatus(status, label) {
@@ -978,8 +1038,8 @@
       const lbl = document.getElementById('conn-label');
       if (dot) {
         dot.className = 'inline-block h-2.5 w-2.5 shrink-0 rounded-full ' + (
-          status === 'online' ? 'bg-emerald-400' :
-          status === 'local' ? 'bg-sky-400' : 'bg-amber-400'
+          status === 'online' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]' :
+          status === 'local' ? 'bg-amber-400' : 'bg-rose-500 animate-pulse'
         );
       }
       if (lbl && label) lbl.textContent = label;
@@ -995,12 +1055,15 @@
         inventory: [],
         scouting: [],
         users: [],
+        kicks: {},
         settings: {}
       };
       for (const row of rawList) {
         if (!row || !row.id || !row.col) continue;
         if (row.col === 'settings') {
           next.settings[row.id] = row.data || {};
+        } else if (row.col === 'kicks') {
+          next.kicks[row.id] = row.data || {};
         } else if (next[row.col]) {
           next[row.col].push({ id: row.id, ...(row.data || {}) });
         }
@@ -1011,7 +1074,36 @@
       next.scouting.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       next.users.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'tr'));
       state.items = next;
+
+      const wasKicked = checkIfKicked();
+      if (!wasKicked && safeGet('pit_pin_ok') === '1' && state.userName && !hasSyncedUserOnce) {
+        hasSyncedUserOnce = true;
+        syncMyUserDirectory();
+      }
       renderAll();
+    }
+
+    function checkIfKicked() {
+      const myDevId = safeGet('pit_device_id', '');
+      if (!myDevId) return false;
+      const kickInfo = state.items.kicks?.[`kick_${myDevId}`];
+      const pinOkAt = Number(safeGet('pit_pin_ok_at', '0'));
+      if (kickInfo && kickInfo.kickedAt && kickInfo.kickedAt > pinOkAt) {
+        if (safeGet('pit_pin_ok') === '1' || !document.getElementById('pin-overlay')?.classList.contains('hidden')) {
+          safeSet('pit_pin_ok', '0');
+          state.authLevel = 'viewer';
+          safeSet('pit_auth_level', 'viewer');
+          hasSyncedUserOnce = false;
+          document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.add('hidden'));
+          const pinIn = document.getElementById('input-pin');
+          if (pinIn) pinIn.value = '';
+          document.getElementById('pin-error')?.classList.add('hidden');
+          document.getElementById('pin-kicked-msg')?.classList.remove('hidden');
+          document.getElementById('pin-overlay')?.classList.remove('hidden');
+        }
+        return true;
+      }
+      return false;
     }
 
     function loadLocalItems() {
@@ -1023,106 +1115,64 @@
       }
     }
 
-    function saveLocalDoc(id, col, data) {
-      let raw = [];
-      try { raw = JSON.parse(safeGet(LOCAL_DB_KEY, '[]')); } catch { raw = []; }
-      const idx = raw.findIndex(x => x.id === id);
-      const entry = { id, col, data, updatedAt: Date.now() };
-      if (idx >= 0) raw[idx] = entry; else raw.push(entry);
-      safeSet(LOCAL_DB_KEY, JSON.stringify(raw));
-      applyRawDocs(raw);
+    function saveLocalItem(col, id, data) {
+      try {
+        const raw = JSON.parse(safeGet(LOCAL_DB_KEY, '[]'));
+        const list = Array.isArray(raw) ? raw.filter(x => x.id !== id) : [];
+        list.push({ id, col, data, updatedAt: Date.now() });
+        safeSet(LOCAL_DB_KEY, JSON.stringify(list));
+        applyRawDocs(list);
+      } catch {}
     }
 
-    function deleteLocalDoc(id) {
-      let raw = [];
-      try { raw = JSON.parse(safeGet(LOCAL_DB_KEY, '[]')); } catch { raw = []; }
-      raw = raw.filter(x => x.id !== id);
-      safeSet(LOCAL_DB_KEY, JSON.stringify(raw));
-      applyRawDocs(raw);
+    function deleteLocalItem(id) {
+      try {
+        const raw = JSON.parse(safeGet(LOCAL_DB_KEY, '[]'));
+        const list = Array.isArray(raw) ? raw.filter(x => x.id !== id) : [];
+        safeSet(LOCAL_DB_KEY, JSON.stringify(list));
+        applyRawDocs(list);
+      } catch {}
     }
 
     async function saveRecord(col, id, data) {
-      if (!canEdit()) {
-        showToast('Düzenleme için yetki şifresi gerekir.');
-        return;
-      }
       if (useFirebase && db) {
         try {
-          const cleanPayload = JSON.parse(JSON.stringify({ col, data, updatedAt: Date.now() }));
-          await set(ref(db, `pit_items/${id}`), cleanPayload);
+          await set(ref(db, `pit_items/${id}`), {
+            id,
+            col,
+            data,
+            updatedAt: Date.now()
+          });
+          return true;
         } catch (err) {
-          console.error(err);
-          showToast('Realtime Database yazma hatası! Kuralları kontrol edin.');
+          console.error('RTDB yazma hatası:', err);
+          showToast('Buluta yazılamadı, yerel kaydedildi.');
+          saveLocalItem(col, id, data);
+          return false;
         }
       } else {
-        saveLocalDoc(id, col, data);
+        saveLocalItem(col, id, data);
+        return true;
       }
     }
 
     async function deleteRecord(id) {
-      if (!canEdit()) {
-        showToast('Silme işlemi için yetki şifresi gerekir.');
-        return;
-      }
       if (useFirebase && db) {
         try {
           await remove(ref(db, `pit_items/${id}`));
+          return true;
         } catch (err) {
-          console.error(err);
-          showToast('Realtime Database silme hatası!');
+          console.error('RTDB silme hatası:', err);
+          deleteLocalItem(id);
+          return false;
         }
       } else {
-        deleteLocalDoc(id);
+        deleteLocalItem(id);
+        return true;
       }
     }
 
-    function getDeviceUserId() {
-      let devId = safeGet('pit_device_id', '');
-      if (!devId) {
-        devId = uid('usr');
-        safeSet('pit_device_id', devId);
-      }
-      return devId;
-    }
-
-    async function syncMyUserDirectory() {
-      const name = (state.userName || '').trim();
-      if (!name) return;
-      const userId = getDeviceUserId();
-      const payloadData = {
-        name,
-        role: state.userRole || 'Mega Futro',
-        lastSeen: Date.now()
-      };
-      if (useFirebase && db) {
-        try {
-          await set(ref(db, `pit_items/${userId}`), {
-            col: 'users',
-            data: payloadData,
-            updatedAt: Date.now()
-          });
-        } catch (err) {
-          console.error('Kullanıcı kaydı güncellenemedi:', err);
-        }
-      } else {
-        saveLocalDoc(userId, 'users', payloadData);
-      }
-    }
-
-    function initDatabase() {
-      const hasRealConfig =
-        firebaseConfig.apiKey &&
-        firebaseConfig.databaseURL &&
-        firebaseConfig.projectId;
-
-      if (!hasRealConfig) {
-        useFirebase = false;
-        setConnectionStatus('local', 'Yerel Demo Modu');
-        loadLocalItems();
-        syncMyUserDirectory();
-        return;
-      }
-
+    function initRealtimeDatabase() {
       try {
         const app = initializeApp(firebaseConfig);
         db = getDatabase(app);
@@ -1132,134 +1182,129 @@
         onValue(ref(db, '.info/connected'), (snap) => {
           if (snap.val() === true) {
             setConnectionStatus('online', 'IZTECH Roboleague Canlı Takip');
-            syncMyUserDirectory();
           } else {
             setConnectionStatus('connecting', 'Bağlantı bekleniyor...');
           }
         });
 
-        onValue(
-          ref(db, 'pit_items'),
-          (snapshot) => {
-            setConnectionStatus('online', 'IZTECH Roboleague Canlı Takip');
-            const val = snapshot.val() || {};
-            const list = Object.entries(val).map(([id, v]) => ({
-              id,
-              col: v?.col,
-              data: v?.data || {}
-            }));
-            applyRawDocs(list);
-          },
-          (err) => {
-            console.error(err);
-            setConnectionStatus('local', 'RTDB bağlantı hatası — Yerel mod');
-            useFirebase = false;
-            loadLocalItems();
-          }
-        );
+        onValue(ref(db, 'pit_items'), (snap) => {
+          const val = snap.val() || {};
+          const list = Object.keys(val).map(k => ({
+            id: val[k]?.id || k,
+            col: val[k]?.col,
+            data: val[k]?.data || {}
+          }));
+          applyRawDocs(list);
+        }, (err) => {
+          console.error('RTDB dinleme hatası:', err);
+          useFirebase = false;
+          setConnectionStatus('local', 'Yerel Mod (RTDB erişilemedi)');
+          loadLocalItems();
+        });
       } catch (err) {
-        console.error(err);
+        console.error('Firebase başlatma hatası:', err);
         useFirebase = false;
-        setConnectionStatus('local', 'Yerel Demo Modu');
+        setConnectionStatus('local', 'Yerel Mod (Çevrimdışı)');
         loadLocalItems();
       }
     }
 
-    // ==================== 5. TEMA & PROFİL / YETKİ UI ====================
-    function applyTheme(mode) {
-      const isDark = mode === 'dark';
-      document.documentElement.classList.toggle('dark', isDark);
-      document.getElementById('icon-sun')?.classList.toggle('hidden', !isDark);
-      document.getElementById('icon-moon')?.classList.toggle('hidden', isDark);
-      safeSet('pit_theme', mode);
+    // ==================== 5. TEMA & PROFİL ARAYÜZÜ ====================
+    function applyTheme(theme) {
+      const html = document.documentElement;
+      const sun = document.getElementById('icon-sun');
+      const moon = document.getElementById('icon-moon');
+      if (theme === 'light') {
+        html.classList.remove('dark');
+        sun?.classList.add('hidden');
+        moon?.classList.remove('hidden');
+      } else {
+        html.classList.add('dark');
+        sun?.classList.remove('hidden');
+        moon?.classList.add('hidden');
+      }
+      safeSet('pit_theme', theme);
     }
 
     function updateProfileUI() {
-      const name = state.userName || 'Misafir';
-      const role = state.userRole || 'Mega Futro';
-      const color = ROLE_COLORS[role] || '#f43f5e';
+      const displayName = state.userName || 'Misafir';
+      const summaryText = `${displayName} · ${state.userRole}`;
+      const dotColor = ROLE_COLORS[state.userRole] || '#f43f5e';
+      const badgeLabel = getAuthLabel();
 
-      let badgeText = 'İZLEYİCİ';
-      let badgeCls = 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400';
-      if (state.authLevel === 'founder') {
-        badgeText = 'KURUCU';
-        badgeCls = 'bg-amber-500/20 text-amber-400 border border-amber-500/40';
-      } else if (state.authLevel === 'teacher') {
-        badgeText = 'ÖĞRETMEN';
-        badgeCls = 'bg-sky-500/20 text-sky-400 border border-sky-500/40';
-      } else if (state.authLevel === 'staff') {
-        badgeText = 'YETKİLİ';
-        badgeCls = 'bg-rose-500/20 text-rose-400 border border-rose-500/40';
-      }
-
-      document.querySelectorAll('.profile-dot').forEach(el => { el.style.backgroundColor = color; });
-      document.querySelectorAll('.profile-summary').forEach(el => { el.textContent = `${name} · ${role}`; });
+      document.querySelectorAll('.profile-summary').forEach(el => { el.textContent = summaryText; });
+      document.querySelectorAll('.profile-dot').forEach(el => { el.style.backgroundColor = dotColor; });
       document.querySelectorAll('.profile-badge').forEach(el => {
-        el.textContent = badgeText;
-        el.className = `profile-badge rounded-lg px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${badgeCls}`;
+        el.textContent = badgeLabel;
+        el.className = 'profile-badge rounded-lg px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ' + (
+          state.authLevel === 'founder' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40' :
+          state.authLevel === 'teacher' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40' :
+          state.authLevel === 'staff' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' :
+          'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
+        );
       });
 
+      // Yetkili elemanları göster/gizle
       document.querySelectorAll('.auth-only').forEach(el => {
-        el.classList.toggle('hidden', !canEdit());
+        if (canEdit()) el.classList.remove('hidden');
+        else el.classList.add('hidden');
       });
 
+      // Profil modalı içi yetki durumu
       const pill = document.getElementById('modal-auth-pill');
       const unlockRow = document.getElementById('admin-unlock-row');
       const activeBox = document.getElementById('admin-active-box');
       const activeText = document.getElementById('admin-active-text');
       const founderTools = document.getElementById('founder-tools');
 
-      if (pill) {
-        pill.textContent = badgeText === 'İZLEYİCİ' ? 'SALT OKUNUR' : `${badgeText} YETKİSİ`;
-        pill.className = `rounded-lg px-2 py-0.5 text-[10px] font-bold uppercase ${badgeCls}`;
+      if (pill) pill.textContent = canEdit() ? badgeLabel : 'SALT OKUNUR';
+      if (canEdit()) {
+        unlockRow?.classList.add('hidden');
+        activeBox?.classList.remove('hidden');
+        if (activeText) activeText.textContent = `${badgeLabel} yetkisi bu cihazda aktif.`;
+      } else {
+        unlockRow?.classList.remove('hidden');
+        activeBox?.classList.add('hidden');
       }
-      if (unlockRow && activeBox) {
-        const elevated = canEdit();
-        unlockRow.classList.toggle('hidden', elevated);
-        activeBox.classList.toggle('hidden', !elevated);
-        if (activeText) {
-          activeText.textContent =
-            state.authLevel === 'founder' ? 'Kurucu yetkisi bu cihazda aktif.' :
-            state.authLevel === 'teacher' ? 'Öğretmen düzenleme yetkisi bu cihazda aktif.' :
-            'Görevli / Yetkili düzenleme yetkisi aktif.';
-        }
-      }
-      if (founderTools) founderTools.classList.toggle('hidden', !isFounder());
-    }
 
-    function syncTeacherPassField() {
-      const roleVal = document.getElementById('profile-role')?.value;
-      const box = document.getElementById('teacher-pass-box');
-      if (!box) return;
-      const show = roleVal === 'Öğretmen' && state.authLevel !== 'teacher';
-      box.classList.toggle('hidden', !show);
+      if (isFounder()) founderTools?.classList.remove('hidden');
+      else founderTools?.classList.add('hidden');
     }
 
     function openProfileModal() {
       const nameIn = document.getElementById('profile-name');
-      const roleSel = document.getElementById('profile-role');
-      const tIn = document.getElementById('teacher-pass-input');
-      const aIn = document.getElementById('admin-pass-input');
-      if (nameIn) nameIn.value = state.userName;
-      if (roleSel) roleSel.value = state.userRole;
-      if (tIn) tIn.value = '';
-      if (aIn) aIn.value = '';
-      syncTeacherPassField();
+      const roleIn = document.getElementById('profile-role');
+      const tBox = document.getElementById('teacher-pass-box');
+      const tPass = document.getElementById('teacher-pass-input');
+      const aPass = document.getElementById('admin-pass-input');
+
+      if (nameIn) nameIn.value = state.userName || '';
+      if (roleIn) roleIn.value = state.userRole || 'Mega Futro';
+      if (tPass) tPass.value = '';
+      if (aPass) aPass.value = '';
+      if (tBox) {
+        if (roleIn?.value === 'Öğretmen' && state.authLevel !== 'teacher' && state.authLevel !== 'founder') {
+          tBox.classList.remove('hidden');
+        } else {
+          tBox.classList.add('hidden');
+        }
+      }
       updateProfileUI();
       document.getElementById('modal-profile')?.classList.remove('hidden');
     }
 
     // ==================== 6. RENDER FONKSİYONLARI ====================
-    function matchGlobalCat(itemCat) {
-      return state.globalCat === 'Tümü' || itemCat === state.globalCat || itemCat === 'Tümü';
+    function matchCategory(cat) {
+      if (state.globalCat === 'Tümü') return true;
+      return cat === state.globalCat || cat === 'Tümü';
     }
 
     function renderLogo() {
-      const logoUrl = state.items.settings?.branding?.logoDataUrl;
+      const logoData = state.items.settings?.school_logo?.url;
       const img = document.getElementById('header-logo-img');
       const svg = document.getElementById('header-logo-svg');
-      if (logoUrl && img && svg) {
-        img.src = logoUrl;
+      if (logoData && img && svg) {
+        img.src = logoData;
         img.classList.remove('hidden');
         svg.classList.add('hidden');
       } else if (img && svg) {
@@ -1269,152 +1314,212 @@
     }
 
     function renderCategoryBars() {
-      const gBar = document.getElementById('global-cat-bar');
-      if (gBar) {
-        gBar.innerHTML = CATEGORIES.map(cat => {
+      const globalBar = document.getElementById('global-cat-bar');
+      if (globalBar) {
+        globalBar.innerHTML = CATEGORIES.map(cat => {
           const active = state.globalCat === cat;
-          return `<button type="button" data-gcat="${esc(cat)}" class="gcat-btn shrink-0 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+          return `<button type="button" data-gcat="${esc(cat)}" class="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition border ${
             active
-              ? 'bg-rose-600 text-white shadow-sm shadow-rose-900/40'
-              : 'bg-zinc-200/80 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-300 dark:border-zinc-800 hover:border-zinc-500'
+              ? 'border-rose-500 bg-rose-600 text-white shadow-sm'
+              : 'border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:border-zinc-400'
           }">${esc(cat)}</button>`;
         }).join('');
       }
 
-      const aBar = document.getElementById('ann-cat-bar');
-      if (aBar) {
-        aBar.innerHTML = CATEGORIES.map(cat => {
+      const annBar = document.getElementById('ann-cat-bar');
+      if (annBar) {
+        annBar.innerHTML = CATEGORIES.map(cat => {
           const active = state.annCat === cat;
-          return `<button type="button" data-acat="${esc(cat)}" class="acat-btn shrink-0 rounded-full px-3.5 py-1 text-[11px] font-bold transition ${
+          return `<button type="button" data-acat="${esc(cat)}" class="shrink-0 rounded-full px-3 py-1 text-[11px] font-bold transition border ${
             active
-              ? 'border border-rose-500 bg-rose-950/50 text-white'
-              : 'border border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
+              ? 'border-rose-500 bg-rose-500/15 text-rose-500 dark:text-rose-400'
+              : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
           }">${esc(cat)}</button>`;
         }).join('');
       }
     }
 
     function renderSummaryBar() {
-      const activeMatches = state.items.matches.filter(m => matchGlobalCat(m.cat) && m.status !== 'done').length;
-      const bats = state.items.batteries.filter(b => matchGlobalCat(b.cat));
-      const readyBats = bats.filter(b => b.status === 'ready').length;
-      const openRepairs = state.items.repairs.filter(r => matchGlobalCat(r.cat) && !r.resolved);
-      const hasUrgent = openRepairs.some(r => r.urgency === 'urgent');
+      const matches = state.items.matches.filter(m => matchCategory(m.cat) && m.status !== 'done');
+      const bats = state.items.batteries.filter(b => matchCategory(b.cat));
+      const readyBats = bats.filter(b => b.status === 'ready');
+      const openRepairs = state.items.repairs.filter(r => matchCategory(r.cat) && r.status !== 'resolved');
 
-      const checks = state.items.checklists.filter(c => matchGlobalCat(c.cat));
+      const checks = state.items.checklists.filter(c => matchCategory(c.cat));
       let totalItems = 0, doneItems = 0;
-      checks.forEach(c => {
+      for (const c of checks) {
         const arr = Array.isArray(c.items) ? c.items : [];
         totalItems += arr.length;
-        doneItems += arr.filter(x => x.done).length;
-      });
+        doneItems += arr.filter(i => i.done).length;
+      }
       const pct = totalItems ? Math.round((doneItems / totalItems) * 100) : 0;
 
       const elM = document.getElementById('sum-matches');
       const elB = document.getElementById('sum-batteries');
       const elR = document.getElementById('sum-repairs');
-      const elRCard = document.getElementById('sum-repairs-card');
       const elC = document.getElementById('sum-check');
+      const repCard = document.getElementById('sum-repairs-card');
 
-      if (elM) elM.textContent = String(activeMatches);
-      if (elB) elB.textContent = `${readyBats}/${bats.length}`;
-      if (elR) {
-        elR.textContent = String(openRepairs.length);
-        elR.className = `mt-0.5 text-lg sm:text-2xl font-extrabold ${hasUrgent ? 'text-rose-500' : 'text-amber-500'}`;
-      }
-      if (elRCard) elRCard.classList.toggle('urgent-pulse', hasUrgent);
+      if (elM) elM.textContent = String(matches.length);
+      if (elB) elB.textContent = `${readyBats.length}/${bats.length}`;
+      if (elR) elR.textContent = String(openRepairs.length);
       if (elC) elC.textContent = `%${pct}`;
+      if (repCard) {
+        if (openRepairs.some(r => r.urgency === 'urgent')) repCard.classList.add('urgent-pulse');
+        else repCard.classList.remove('urgent-pulse');
+      }
     }
 
     function renderAnnouncements() {
-      const list = state.items.announcements.filter(a => {
-        const gOk = matchGlobalCat(a.cat);
-        const aOk = state.annCat === 'Tümü' || a.cat === state.annCat || a.cat === 'Tümü';
-        return gOk && aOk;
+      const listEl = document.getElementById('ann-list');
+      const countEl = document.getElementById('ann-count');
+      const bodyEl = document.getElementById('ann-body');
+      if (!listEl) return;
+
+      const filtered = state.items.announcements.filter(a => {
+        const passGlobal = matchCategory(a.cat || 'Tümü');
+        const passAnn = state.annCat === 'Tümü' || a.cat === state.annCat || a.cat === 'Tümü';
+        return passGlobal && passAnn;
       });
 
-      const cnt = document.getElementById('ann-count');
-      if (cnt) cnt.textContent = String(list.length);
+      if (countEl) countEl.textContent = String(filtered.length);
+      if (bodyEl) {
+        if (state.annOpen) bodyEl.classList.remove('hidden');
+        else bodyEl.classList.add('hidden');
+      }
 
-      const box = document.getElementById('ann-list');
-      if (!box) return;
-      if (!list.length) {
-        box.innerHTML = `<div class="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 p-4 text-center text-xs text-zinc-500">Bu kategoride duyuru bulunmuyor.</div>`;
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 p-4 text-center text-xs text-zinc-500">Bu kategoride henüz duyuru yok.</div>`;
         return;
       }
 
-      box.innerHTML = list.map(a => `
-        <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 p-3.5">
-          <div class="flex items-start justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="rounded-lg bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white">${esc(a.authorRole || a.cat || 'Genel')}</span>
-              <span class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">${esc(a.authorName || 'Yetkili')}</span>
-              <span class="text-[11px] text-zinc-500">· ${timeAgo(a.createdAt)}</span>
+      listEl.innerHTML = filtered.map(a => `
+        <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 p-3 flex items-start justify-between gap-2">
+          <div class="min-w-0 space-y-1">
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="rounded-md bg-rose-500/15 px-2 py-0.5 font-bold text-rose-500">${esc(a.cat || 'Tümü')}</span>
+              <span class="font-semibold text-zinc-700 dark:text-zinc-300">${esc(a.author || 'Yetkili')}</span>
+              <span class="text-zinc-400">· ${timeAgo(a.createdAt)}</span>
             </div>
-            ${canEdit() ? `<button type="button" data-del-ann="${esc(a.id)}" class="text-zinc-500 hover:text-rose-400 px-1 text-sm">✕</button>` : ''}
+            <p class="text-sm text-zinc-800 dark:text-zinc-200 break-words">${esc(a.text)}</p>
           </div>
-          <p class="mt-2 text-sm text-zinc-800 dark:text-zinc-100 whitespace-pre-wrap">${esc(a.text)}</p>
+          ${canEdit() ? `<button type="button" data-del-id="${esc(a.id)}" class="shrink-0 rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400">✕</button>` : ''}
         </div>
       `).join('');
     }
 
+    function parseTodayMatchTime(hhmm) {
+      if (!hhmm || !hhmm.includes(':')) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      if (Number.isNaN(h) || Number.isNaN(m)) return null;
+      const d = new Date();
+      d.setHours(h, m, 0, 0);
+      return d.getTime();
+    }
+
+    function updateCountdown() {
+      const hero = document.getElementById('next-match-hero');
+      if (!hero) return;
+
+      const now = Date.now();
+      const upcoming = state.items.matches
+        .filter(m => matchCategory(m.cat) && m.status !== 'done')
+        .map(m => ({ ...m, ts: parseTodayMatchTime(m.time) }))
+        .filter(m => m.ts !== null)
+        .sort((a, b) => a.ts - b.ts);
+
+      const next = upcoming.find(m => m.ts >= now - 10 * 60 * 1000) || upcoming[0];
+      if (!next) {
+        hero.classList.add('hidden');
+        return;
+      }
+
+      hero.classList.remove('hidden');
+      const diffSec = Math.floor((next.ts - now) / 1000);
+
+      const elCat = document.getElementById('hero-cat');
+      const elArena = document.getElementById('hero-arena');
+      const elRobot = document.getElementById('hero-robot');
+      const elInfo = document.getElementById('hero-time-info');
+      const elCd = document.getElementById('hero-countdown');
+
+      if (elCat) elCat.textContent = next.cat || 'Genel';
+      if (elArena) elArena.textContent = next.arena || 'Saha Belirtilmedi';
+      if (elRobot) elRobot.textContent = next.robot || 'Robot';
+      if (elInfo) elInfo.textContent = `Saat ${next.time || '--:--'}${next.note ? ' · ' + next.note : ''}`;
+
+      if (elCd) {
+        if (diffSec <= 0) {
+          elCd.textContent = 'SAHADA!';
+        } else {
+          const hrs = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+          const mins = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+          const secs = String(diffSec % 60).padStart(2, '0');
+          elCd.textContent = `${hrs}:${mins}:${secs}`;
+        }
+      }
+
+      if (state.soundEnabled && diffSec > 0 && diffSec <= 300 && !state.alertedMatches.has(next.id)) {
+        state.alertedMatches.add(next.id);
+        playAlertBeep();
+        showToast(`⏰ ${next.robot} maçına 5 dakikadan az kaldı!`);
+      }
+    }
+
     function renderMatches() {
-      const list = state.items.matches.filter(m => {
-        if (!matchGlobalCat(m.cat)) return false;
+      const listEl = document.getElementById('match-list');
+      if (!listEl) return;
+
+      const filtered = state.items.matches.filter(m => {
+        if (!matchCategory(m.cat)) return false;
         if (state.matchFilter === 'active') return m.status !== 'done';
         if (state.matchFilter === 'done') return m.status === 'done';
         return true;
       });
 
-      const box = document.getElementById('match-list');
-      if (!box) return;
-      if (!list.length) {
-        box.innerHTML = `<div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-6 text-center text-xs text-zinc-500">Bu filtrede kayıtlı maç bulunmuyor.</div>`;
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="rounded-3xl border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center text-xs text-zinc-500">Bu filtrede maç kaydı bulunmuyor.</div>`;
         return;
       }
 
-      box.innerHTML = list.map(m => {
-        const isDone = m.status === 'done';
-        const isLive = m.status === 'live';
-        const statusBadge = isDone
-          ? `<span class="rounded-lg bg-zinc-800 text-zinc-300 px-2 py-0.5 text-[10px] font-bold">BİTTİ</span>`
-          : isLive
-          ? `<span class="rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold">SAHADA</span>`
-          : `<span class="rounded-lg bg-amber-500/20 text-amber-400 px-2 py-0.5 text-[10px] font-bold">BEKLİYOR</span>`;
+      const statusMeta = {
+        waiting: { label: 'Bekliyor', cls: 'bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300' },
+        live: { label: 'SAHADA', cls: 'bg-rose-500/20 text-rose-400 border border-rose-500/40' },
+        done: { label: 'Bitti', cls: 'bg-emerald-500/15 text-emerald-400' }
+      };
 
-        const resultBadge = m.result === 'win'
-          ? `<span class="rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-extrabold">🏆 GALİBİYET</span>`
-          : m.result === 'loss'
-          ? `<span class="rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/40 px-2 py-0.5 text-[10px] font-extrabold">❌ MAĞLUBİYET</span>`
-          : '';
+      const resultMeta = {
+        win: { label: '🏆 Galibiyet', cls: 'bg-emerald-500/20 text-emerald-400' },
+        loss: { label: 'Mağlubiyet', cls: 'bg-rose-500/20 text-rose-400' }
+      };
 
+      listEl.innerHTML = filtered.map(m => {
+        const st = statusMeta[m.status || 'waiting'] || statusMeta.waiting;
+        const res = m.result ? resultMeta[m.result] : null;
         return `
-          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 p-4 space-y-3 ${isDone ? 'opacity-80' : ''}">
+          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 space-y-3 shadow-sm">
             <div class="flex items-start justify-between gap-2">
-              <div class="space-y-1">
+              <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="rounded-lg bg-rose-600/20 text-rose-400 px-2 py-0.5 text-[11px] font-bold">${esc(m.cat)}</span>
-                  ${statusBadge}
-                  ${resultBadge}
+                  <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 font-mono text-xs font-extrabold">${esc(m.time || '--:--')}</span>
+                  <span class="rounded-lg bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-500">${esc(m.cat)}</span>
+                  <span class="rounded-lg px-2 py-0.5 text-[11px] font-bold ${st.cls}">${st.label}</span>
+                  ${res ? `<span class="rounded-lg px-2 py-0.5 text-[11px] font-bold ${res.cls}">${res.label}</span>` : ''}
                 </div>
-                <h3 class="text-base font-extrabold">${esc(m.robot)}</h3>
-                <p class="text-xs text-zinc-500 dark:text-zinc-400">⏰ ${esc(m.time || '--:--')} · 📍 ${esc(m.arena || 'Saha Belirtilmedi')}</p>
-                ${m.note ? `<p class="text-xs text-zinc-600 dark:text-zinc-300">${esc(m.note)}</p>` : ''}
+                <h3 class="mt-1.5 text-base font-extrabold truncate">${esc(m.robot)}</h3>
+                <p class="text-xs text-zinc-500 dark:text-zinc-400">${esc(m.arena || 'Saha belirtilmedi')}${m.note ? ' · ' + esc(m.note) : ''}</p>
               </div>
-              ${canEdit() ? `<button type="button" data-del-match="${esc(m.id)}" class="text-zinc-500 hover:text-rose-400 p-1 text-sm">✕</button>` : ''}
+              ${canEdit() ? `<button type="button" data-del-id="${esc(m.id)}" class="shrink-0 rounded-xl p-1.5 text-xs text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400">✕</button>` : ''}
             </div>
 
             ${canEdit() ? `
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                <div class="flex items-center gap-1.5">
-                  <button type="button" data-mstat="${esc(m.id)}:waiting" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${m.status === 'waiting' || !m.status ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400'}">Bekliyor</button>
-                  <button type="button" data-mstat="${esc(m.id)}:live" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${m.status === 'live' ? 'bg-emerald-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400'}">Sahada</button>
-                  <button type="button" data-mstat="${esc(m.id)}:done" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${m.status === 'done' ? 'bg-zinc-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400'}">Bitti</button>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" data-mres="${esc(m.id)}:win" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${m.result === 'win' ? 'bg-emerald-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 hover:text-emerald-400'}">🏆 Galibiyet</button>
-                  <button type="button" data-mres="${esc(m.id)}:loss" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${m.result === 'loss' ? 'bg-rose-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 hover:text-rose-400'}">❌ Mağlubiyet</button>
-                </div>
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                <button type="button" data-mstatus="${esc(m.id)}" data-val="waiting" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold border ${m.status === 'waiting' ? 'border-zinc-500 bg-zinc-800 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-500'}">Bekliyor</button>
+                <button type="button" data-mstatus="${esc(m.id)}" data-val="live" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold border ${m.status === 'live' ? 'border-rose-500 bg-rose-600 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-500'}">Sahada</button>
+                <button type="button" data-mstatus="${esc(m.id)}" data-val="done" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold border ${m.status === 'done' ? 'border-emerald-500 bg-emerald-600 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-500'}">Bitti</button>
+                <span class="mx-1 text-zinc-600">|</span>
+                <button type="button" data-mresult="${esc(m.id)}" data-val="win" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold border ${m.result === 'win' ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400' : 'border-zinc-300 dark:border-zinc-800 text-zinc-500'}">🏆 Galibiyet</button>
+                <button type="button" data-mresult="${esc(m.id)}" data-val="loss" class="rounded-xl px-2.5 py-1.5 text-[11px] font-bold border ${m.result === 'loss' ? 'border-rose-500 bg-rose-500/20 text-rose-400' : 'border-zinc-300 dark:border-zinc-800 text-zinc-500'}">Mağlubiyet</button>
               </div>
             ` : ''}
           </div>
@@ -1422,122 +1527,54 @@
       }).join('');
     }
 
-    function updateCountdown() {
-      const hero = document.getElementById('next-match-hero');
-      if (!hero) return;
-      const now = new Date();
-      const upcoming = state.items.matches
-        .filter(m => matchGlobalCat(m.cat) && m.status !== 'done' && m.time)
-        .map(m => {
-          const [hh, mm] = m.time.split(':').map(Number);
-          const target = new Date();
-          target.setHours(hh || 0, mm || 0, 0, 0);
-          return { m, diffMs: target.getTime() - now.getTime() };
-        })
-        .filter(x => x.diffMs > -15 * 60000)
-        .sort((a, b) => a.diffMs - b.diffMs);
-
-      if (!upcoming.length) {
-        hero.classList.add('hidden');
-        return;
-      }
-
-      hero.classList.remove('hidden');
-      const { m, diffMs } = upcoming[0];
-      const elCat = document.getElementById('hero-cat');
-      const elArena = document.getElementById('hero-arena');
-      const elRobot = document.getElementById('hero-robot');
-      const elInfo = document.getElementById('hero-time-info');
-      const cdEl = document.getElementById('hero-countdown');
-
-      if (elCat) elCat.textContent = m.cat || 'Kategori';
-      if (elArena) elArena.textContent = m.arena || 'Saha Belirtilmedi';
-      if (elRobot) elRobot.textContent = m.robot || 'Robot';
-      if (elInfo) elInfo.textContent = `Planlanan Saat: ${m.time}`;
-
-      if (!cdEl) return;
-      if (diffMs <= 0) {
-        cdEl.textContent = 'SAHADA!';
-        return;
-      }
-      const totalSec = Math.floor(diffMs / 1000);
-      const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
-      const min = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
-      const sec = String(totalSec % 60).padStart(2, '0');
-      cdEl.textContent = `${h}:${min}:${sec}`;
-
-      if (state.soundEnabled && totalSec <= 300 && totalSec > 290 && !state.alertedMatches.has(m.id)) {
-        state.alertedMatches.add(m.id);
-        playAlertBeep();
-        showToast(`⏰ ${m.robot} maçına 5 dakika kaldı!`);
-      }
-    }
-
-    function playAlertBeep() {
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = 880;
-        gain.gain.value = 0.08;
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.25);
-      } catch {}
-    }
-
     function renderBatteries() {
-      const list = state.items.batteries.filter(b => {
-        if (!matchGlobalCat(b.cat)) return false;
+      const listEl = document.getElementById('battery-list');
+      if (!listEl) return;
+
+      const filtered = state.items.batteries.filter(b => {
+        if (!matchCategory(b.cat)) return false;
         if (state.batteryFilter !== 'all' && b.status !== state.batteryFilter) return false;
         return true;
       });
 
-      const box = document.getElementById('battery-list');
-      if (!box) return;
-      if (!list.length) {
-        box.innerHTML = `<div class="sm:col-span-2 rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-6 text-center text-xs text-zinc-500">Bu filtrede pil bulunmuyor.</div>`;
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="sm:col-span-2 rounded-3xl border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center text-xs text-zinc-500">Bu filtrede pil kaydı yok.</div>`;
         return;
       }
 
-      const statusMeta = {
-        ready: { label: 'HAZIR', cls: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40' },
-        charging: { label: 'ŞARJDA', cls: 'bg-amber-500/20 text-amber-400 border-amber-500/40' },
-        in_robot: { label: 'ROBOTTA', cls: 'bg-sky-500/20 text-sky-400 border-sky-500/40' },
-        empty: { label: 'BİTTİ', cls: 'bg-rose-500/20 text-rose-400 border-rose-500/40' }
+      const bMeta = {
+        ready: { label: 'Hazır', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
+        charging: { label: 'Şarjda', cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
+        in_robot: { label: 'Robotta', cls: 'bg-sky-500/15 text-sky-400 border-sky-500/30' },
+        empty: { label: 'Bitti', cls: 'bg-rose-500/15 text-rose-400 border-rose-500/30' }
       };
 
-      box.innerHTML = list.map(b => {
-        const st = statusMeta[b.status] || statusMeta.ready;
+      listEl.innerHTML = filtered.map(b => {
+        const st = bMeta[b.status || 'ready'] || bMeta.ready;
         return `
-          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 p-4 space-y-3">
+          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 space-y-3 shadow-sm">
             <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="rounded-lg border px-2 py-0.5 text-[10px] font-extrabold ${st.cls}">${st.label}</span>
-                  <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">${esc(b.cat)}</span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="rounded-lg border px-2 py-0.5 text-[11px] font-bold ${st.cls}">${st.label}</span>
+                  <span class="text-[11px] font-semibold text-zinc-500">${esc(b.cat)}</span>
                 </div>
-                <h3 class="mt-1.5 text-base font-extrabold">${esc(b.name)}</h3>
-                <p class="text-xs text-zinc-500">${esc(b.type || 'LiPo Batarya')}</p>
+                <h3 class="mt-1 text-base font-extrabold truncate">${esc(b.name)}</h3>
+                <p class="text-xs text-zinc-500">${esc(b.type || 'LiPo')}</p>
               </div>
               <div class="flex items-center gap-1.5">
-                <button type="button" ${canEdit() ? `data-edit-volt="${esc(b.id)}"` : ''} class="rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-950 px-2.5 py-1 text-xs font-extrabold text-amber-400 ${canEdit() ? 'hover:border-amber-400 cursor-pointer' : 'cursor-default'}">
-                  ⚡ ${esc(b.voltage || '--')}V
+                <button type="button" ${canEdit() ? `data-edit-volt="${esc(b.id)}"` : ''} class="rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-950 px-2.5 py-1 font-mono text-sm font-extrabold text-emerald-500 ${canEdit() ? 'hover:border-rose-500 cursor-pointer' : 'cursor-default'}">
+                  ${esc(b.volt || '--')}V
                 </button>
-                ${canEdit() ? `<button type="button" data-del-bat="${esc(b.id)}" class="text-zinc-500 hover:text-rose-400 p-1 text-sm">✕</button>` : ''}
+                ${canEdit() ? `<button type="button" data-del-id="${esc(b.id)}" class="rounded-lg p-1 text-xs text-zinc-400 hover:text-rose-400">✕</button>` : ''}
               </div>
             </div>
-
             ${canEdit() ? `
               <div class="grid grid-cols-4 gap-1.5 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                <button type="button" data-bstat="${esc(b.id)}:ready" class="rounded-xl py-1.5 text-[10px] font-bold ${b.status === 'ready' ? 'bg-emerald-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400'}">Hazır</button>
-                <button type="button" data-bstat="${esc(b.id)}:charging" class="rounded-xl py-1.5 text-[10px] font-bold ${b.status === 'charging' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400'}">Şarjda</button>
-                <button type="button" data-bstat="${esc(b.id)}:in_robot" class="rounded-xl py-1.5 text-[10px] font-bold ${b.status === 'in_robot' ? 'bg-sky-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400'}">Robotta</button>
-                <button type="button" data-bstat="${esc(b.id)}:empty" class="rounded-xl py-1.5 text-[10px] font-bold ${b.status === 'empty' ? 'bg-rose-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400'}">Bitti</button>
+                <button type="button" data-bstatus="${esc(b.id)}" data-val="ready" class="rounded-xl py-1.5 text-[11px] font-bold ${b.status === 'ready' ? 'bg-emerald-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}">Hazır</button>
+                <button type="button" data-bstatus="${esc(b.id)}" data-val="charging" class="rounded-xl py-1.5 text-[11px] font-bold ${b.status === 'charging' ? 'bg-amber-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}">Şarjda</button>
+                <button type="button" data-bstatus="${esc(b.id)}" data-val="in_robot" class="rounded-xl py-1.5 text-[11px] font-bold ${b.status === 'in_robot' ? 'bg-sky-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}">Robotta</button>
+                <button type="button" data-bstatus="${esc(b.id)}" data-val="empty" class="rounded-xl py-1.5 text-[11px] font-bold ${b.status === 'empty' ? 'bg-rose-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'}">Bitti</button>
               </div>
             ` : ''}
           </div>
@@ -1546,100 +1583,99 @@
     }
 
     function renderRepairs() {
-      const list = state.items.repairs.filter(r => {
-        if (!matchGlobalCat(r.cat)) return false;
-        if (state.repairFilter === 'open') return !r.resolved;
-        if (state.repairFilter === 'resolved') return !!r.resolved;
+      const listEl = document.getElementById('repair-list');
+      if (!listEl) return;
+
+      const filtered = state.items.repairs.filter(r => {
+        if (!matchCategory(r.cat)) return false;
+        if (state.repairFilter === 'open') return r.status !== 'resolved';
+        if (state.repairFilter === 'resolved') return r.status === 'resolved';
         return true;
       });
 
-      const box = document.getElementById('repair-list');
-      if (!box) return;
-      if (!list.length) {
-        box.innerHTML = `<div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-6 text-center text-xs text-zinc-500">Bu filtrede arıza kaydı bulunmuyor.</div>`;
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="rounded-3xl border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center text-xs text-zinc-500">Bu filtrede arıza kaydı bulunmuyor.</div>`;
         return;
       }
 
-      box.innerHTML = list.map(r => `
-        <div class="rounded-3xl border ${!r.resolved && r.urgency === 'urgent' ? 'border-rose-500/60' : 'border-zinc-200 dark:border-zinc-800'} bg-white dark:bg-zinc-900/80 p-4 space-y-3">
-          <div class="flex items-start justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              ${r.resolved
-                ? `<span class="rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2.5 py-0.5 text-[10px] font-extrabold">✓ ÇÖZÜLDÜ</span>`
-                : r.urgency === 'urgent'
-                ? `<span class="rounded-lg bg-rose-600/25 text-rose-400 border border-rose-500/40 px-2.5 py-0.5 text-[10px] font-extrabold">ACİL</span>`
-                : `<span class="rounded-lg bg-amber-500/20 text-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold">NORMAL</span>`
-              }
-              <h3 class="text-sm font-extrabold">${esc(r.robot)}</h3>
-              <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">${esc(r.cat)}</span>
+      listEl.innerHTML = filtered.map(r => {
+        const isOpen = r.status !== 'resolved';
+        const isUrgent = isOpen && r.urgency === 'urgent';
+        return `
+          <div class="rounded-3xl border ${isUrgent ? 'border-rose-500 urgent-pulse' : 'border-zinc-200 dark:border-zinc-800'} bg-white dark:bg-zinc-900/75 p-4 space-y-2.5 shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  ${isUrgent ? `<span class="rounded-lg bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">ACİL</span>` : ''}
+                  <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-bold">${esc(r.cat)}</span>
+                  <span class="rounded-lg px-2 py-0.5 text-[11px] font-bold ${isOpen ? 'bg-amber-500/15 text-amber-400' : 'bg-emerald-500/15 text-emerald-400'}">${isOpen ? 'Açık Arıza' : 'Çözüldü'}</span>
+                  <span class="text-[11px] text-zinc-400">· ${timeAgo(r.createdAt)}</span>
+                </div>
+                <h3 class="mt-1.5 text-base font-extrabold">${esc(r.robot)}</h3>
+                <p class="mt-0.5 text-sm text-zinc-700 dark:text-zinc-300 break-words">${esc(r.desc)}</p>
+                <p class="mt-1 text-[11px] text-zinc-500">Bildiren: ${esc(r.author || 'Ekip')}</p>
+              </div>
+              ${canEdit() ? `<button type="button" data-del-id="${esc(r.id)}" class="shrink-0 rounded-lg p-1 text-xs text-zinc-400 hover:text-rose-400">✕</button>` : ''}
             </div>
-            ${canEdit() ? `<button type="button" data-del-rep="${esc(r.id)}" class="text-zinc-500 hover:text-rose-400 p-1 text-sm">✕</button>` : ''}
-          </div>
-
-          <p class="text-sm text-zinc-700 dark:text-zinc-200">${esc(r.desc)}</p>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-            <span class="text-[11px] text-zinc-500">Bildiren: ${esc(r.reporter || 'Yetkili')} · ${timeAgo(r.createdAt)}</span>
             ${canEdit() ? `
-              <button type="button" data-toggle-rep="${esc(r.id)}" class="rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                r.resolved
-                  ? 'border border-zinc-700 bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
-                  : 'border border-emerald-500/40 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30'
-              }">
-                ${r.resolved ? 'Tekrar Aç' : 'Çözüldü Olarak İşaretle ✓'}
-              </button>
+              <div class="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex justify-end">
+                <button type="button" data-toggle-repair="${esc(r.id)}" class="rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${isOpen ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'}">
+                  ${isOpen ? '✓ Tamir Edildi İşaretle' : '↺ Tekrar Aç'}
+                </button>
+              </div>
             ` : ''}
           </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     function renderChecklists() {
-      const list = state.items.checklists.filter(c => matchGlobalCat(c.cat));
-      const box = document.getElementById('checklist-container');
-      if (!box) return;
+      const container = document.getElementById('checklist-container');
+      if (!container) return;
 
-      if (!list.length) {
-        box.innerHTML = `<div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-6 text-center text-xs text-zinc-500">Henüz robot muayene kartı oluşturulmadı.${canEdit() ? ' Yukarıdaki "+ Robot Muayenesi" butonuna basarak ekleyebilirsin.' : ''}</div>`;
+      const filtered = state.items.checklists.filter(c => matchCategory(c.cat));
+
+      if (!filtered.length) {
+        container.innerHTML = `<div class="rounded-3xl border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center text-xs text-zinc-500">Bu kategoride henüz robot muayene kartı oluşturulmadı.</div>`;
         return;
       }
 
-      box.innerHTML = list.map(c => {
+      container.innerHTML = filtered.map(c => {
         const items = Array.isArray(c.items) ? c.items : [];
         const doneCount = items.filter(i => i.done).length;
         const pct = items.length ? Math.round((doneCount / items.length) * 100) : 0;
-        const isReady = items.length > 0 && pct === 100;
 
         return `
-          <div class="rounded-3xl border ${isReady ? 'border-emerald-500/50' : 'border-zinc-200 dark:border-zinc-800'} bg-white dark:bg-zinc-900/80 p-4 space-y-3">
+          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 space-y-3 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <h3 class="text-base font-extrabold">${esc(c.robot)}</h3>
-                <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">${esc(c.cat)}</span>
-                ${isReady ? `<span class="rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-extrabold">✓ HAZIR (%100)</span>` : ''}
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="rounded-lg bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-500">${esc(c.cat)}</span>
+                  <h3 class="text-base font-extrabold truncate">${esc(c.robot)}</h3>
+                </div>
+                <p class="mt-0.5 text-xs text-zinc-500">${doneCount}/${items.length} madde tamamlandı (%${pct})</p>
               </div>
-              <div class="flex items-center gap-1.5">
-                <span class="text-xs font-extrabold ${isReady ? 'text-emerald-400' : 'text-zinc-400'}">${doneCount}/${items.length} (%${pct})</span>
-                ${canEdit() ? `
-                  <button type="button" data-add-checkitem="${esc(c.id)}" class="rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 px-2.5 py-1 text-[11px] font-bold">+ Madde</button>
-                  <button type="button" data-reset-check="${esc(c.id)}" class="rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 px-2.5 py-1 text-[11px] font-bold">↺ Sıfırla</button>
-                  <button type="button" data-del-check="${esc(c.id)}" class="text-zinc-500 hover:text-rose-400 px-1 text-sm">✕</button>
-                ` : ''}
-              </div>
+              ${canEdit() ? `
+                <div class="flex items-center gap-1.5">
+                  <button type="button" data-add-check-item="${esc(c.id)}" class="rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 px-2.5 py-1.5 text-[11px] font-bold">+ Madde</button>
+                  <button type="button" data-reset-check="${esc(c.id)}" class="rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 px-2.5 py-1.5 text-[11px] font-bold">↺ Sıfırla</button>
+                  <button type="button" data-del-id="${esc(c.id)}" class="rounded-xl p-1.5 text-xs text-zinc-400 hover:text-rose-400">✕</button>
+                </div>
+              ` : ''}
             </div>
 
             <div class="h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-              <div class="h-full transition-all duration-300 ${isReady ? 'bg-emerald-500' : 'bg-rose-500'}" style="width:${pct}%"></div>
+              <div class="h-full rounded-full ${pct === 100 ? 'bg-emerald-500' : 'bg-rose-500'} transition-all duration-300" style="width:${pct}%"></div>
             </div>
 
             <div class="space-y-1.5">
               ${items.map((item, idx) => `
-                <div class="flex items-center justify-between gap-2 rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2.5">
-                  <button type="button" ${canEdit() ? `data-toggle-checkitem="${esc(c.id)}:${idx}"` : ''} class="flex flex-1 items-center gap-2.5 text-left ${canEdit() ? 'cursor-pointer' : 'cursor-default'}">
-                    <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-xs font-bold ${item.done ? 'border-emerald-500 bg-emerald-500 text-zinc-950' : 'border-zinc-500 text-transparent'}">✓</span>
-                    <span class="text-xs sm:text-sm ${item.done ? 'line-through text-zinc-500' : 'text-zinc-800 dark:text-zinc-100'}">${esc(item.text)}</span>
+                <div class="flex items-center justify-between gap-2 rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2">
+                  <button type="button" ${canEdit() ? `data-toggle-citem="${esc(c.id)}" data-idx="${idx}"` : ''} class="flex flex-1 items-center gap-2.5 text-left ${canEdit() ? 'cursor-pointer' : 'cursor-default'}">
+                    <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-xs font-bold ${item.done ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-zinc-400 dark:border-zinc-600'}">${item.done ? '✓' : ''}</span>
+                    <span class="text-xs sm:text-sm ${item.done ? 'line-through text-zinc-400' : 'text-zinc-800 dark:text-zinc-200'}">${esc(item.text)}</span>
                   </button>
-                  ${canEdit() ? `<button type="button" data-del-checkitem="${esc(c.id)}:${idx}" class="text-zinc-500 hover:text-rose-400 px-1 text-xs">✕</button>` : ''}
+                  ${canEdit() ? `<button type="button" data-del-citem="${esc(c.id)}" data-idx="${idx}" class="text-xs text-zinc-400 hover:text-rose-400 px-1">✕</button>` : ''}
                 </div>
               `).join('')}
             </div>
@@ -1649,59 +1685,137 @@
     }
 
     function renderInventory() {
-      const list = state.items.inventory.filter(i => matchGlobalCat(i.cat));
-      const box = document.getElementById('inventory-list');
-      if (!box) return;
-      if (!list.length) {
-        box.innerHTML = `<div class="sm:col-span-2 rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-6 text-center text-xs text-zinc-500">Envanter kaydı bulunmuyor.</div>`;
+      const listEl = document.getElementById('inventory-list');
+      if (!listEl) return;
+
+      const filtered = state.items.inventory.filter(item => matchCategory(item.cat || 'Tümü'));
+
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="sm:col-span-2 rounded-3xl border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center text-xs text-zinc-500">Envanter boş. Yetkiliyseniz "Varsayılanları Yükle" veya "+ Ekipman" kullanabilirsiniz.</div>`;
         return;
       }
 
-      box.innerHTML = list.map(item => `
-        <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 p-4 space-y-3">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <div class="flex items-center gap-1.5">
-                <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">${esc(item.cat)}</span>
-                <span class="text-[11px] font-semibold text-zinc-500">x${esc(item.qty || 1)}</span>
+      listEl.innerHTML = filtered.map(item => {
+        const hasHolder = Boolean(item.holder);
+        return `
+          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 flex flex-col justify-between gap-3 shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-bold">${esc(item.cat === 'Tümü' ? 'Ortak Pit' : item.cat)}</span>
+                  <span class="text-[11px] font-semibold text-zinc-500">x${esc(item.qty || 1)}</span>
+                </div>
+                <h3 class="mt-1 text-sm sm:text-base font-extrabold truncate">${esc(item.name)}</h3>
+                <p class="mt-1 text-xs ${hasHolder ? 'font-bold text-amber-500' : 'text-emerald-500 font-semibold'}">
+                  ${hasHolder ? `👤 Zimmetli: ${esc(item.holder)}` : '✓ Pit Masasında'}
+                </p>
               </div>
-              <h3 class="mt-1 text-sm font-extrabold">${esc(item.name)}</h3>
-              <p class="mt-1 text-xs ${item.holder ? 'text-amber-400 font-semibold' : 'text-emerald-400'}">
-                ${item.holder ? `👤 Zimmetli: ${esc(item.holder)}` : '✓ Pit Masasında'}
-              </p>
+              ${canEdit() ? `<button type="button" data-del-id="${esc(item.id)}" class="shrink-0 rounded-lg p-1 text-xs text-zinc-400 hover:text-rose-400">✕</button>` : ''}
             </div>
-            ${canEdit() ? `<button type="button" data-del-inv="${esc(item.id)}" class="text-zinc-500 hover:text-rose-400 p-1 text-sm">✕</button>` : ''}
-          </div>
 
-          ${canEdit() ? `
-            ${item.holder ? `
-              <button type="button" data-return-inv="${esc(item.id)}" class="w-full rounded-xl py-2 text-xs font-bold transition bg-emerald-600/20 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-600/30">
-                Zimmeti Kaldır (İade Et)
-              </button>
-            ` : `
-              <button type="button" data-assign-inv="${esc(item.id)}" class="w-full rounded-xl py-2 text-xs font-bold transition bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700">
-                👤 Kişiye Zimmetle
-              </button>
-            `}
-          ` : ''}
-        </div>
-      `).join('');
+            ${canEdit() ? `
+              <div class="flex items-center gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                ${hasHolder ? `
+                  <button type="button" data-return-inv="${esc(item.id)}" class="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2 text-xs font-bold text-white transition">
+                    Zimmeti Kaldır (İade Et)
+                  </button>
+                  <button type="button" data-open-assign="${esc(item.id)}" class="rounded-xl bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 px-3 py-2 text-xs font-bold transition">
+                    Değiştir
+                  </button>
+                ` : `
+                  <button type="button" data-open-assign="${esc(item.id)}" class="w-full rounded-xl bg-rose-600 hover:bg-rose-500 py-2 text-xs font-bold text-white transition">
+                    👤 Kişiye Zimmetle
+                  </button>
+                `}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
     }
 
     function getUniqueUsers() {
+      const myDevId = safeGet('pit_device_id', '');
       const map = new Map();
       const sorted = [...state.items.users].sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
       for (const u of sorted) {
         const name = (u.name || '').trim();
         if (!name) continue;
         const key = name.toLocaleLowerCase('tr');
-        if (!map.has(key)) map.set(key, { name, role: u.role || 'Ekip' });
+        if (!map.has(key)) {
+          map.set(key, {
+            name,
+            role: u.role || 'Ekip',
+            lastSeen: u.lastSeen || 0,
+            ids: [u.id],
+            isMe: u.id === myDevId
+          });
+        } else {
+          const entry = map.get(key);
+          entry.ids.push(u.id);
+          if ((u.lastSeen || 0) > entry.lastSeen) entry.lastSeen = u.lastSeen || 0;
+          if (u.id === myDevId) entry.isMe = true;
+        }
       }
       if (state.userName) {
         const key = state.userName.trim().toLocaleLowerCase('tr');
-        if (!map.has(key)) map.set(key, { name: state.userName.trim(), role: state.userRole || 'Ekip' });
+        if (!map.has(key)) {
+          map.set(key, {
+            name: state.userName.trim(),
+            role: state.userRole || 'Ekip',
+            lastSeen: Date.now(),
+            ids: [],
+            isMe: true
+          });
+        }
       }
       return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+    }
+
+    function renderAdminUsers() {
+      const listEl = document.getElementById('admin-users-list');
+      const countEl = document.getElementById('admin-users-count');
+      if (!listEl) return;
+
+      const users = getUniqueUsers();
+      if (countEl) countEl.textContent = `${users.length} kişi`;
+
+      if (!users.length) {
+        listEl.innerHTML = `<div class="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 p-4 text-center text-xs text-zinc-500">Henüz kayıtlı kullanıcı bulunmuyor.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = users.map(u => {
+        const color = ROLE_COLORS[u.role] || '#f43f5e';
+        const canKick = canEdit() && u.ids.length > 0;
+        return `
+          <div class="flex items-center justify-between gap-2 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 px-3.5 py-2.5">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${color}"></span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="truncate text-sm font-bold text-zinc-900 dark:text-zinc-100">${esc(u.name)}</span>
+                  ${u.isMe ? `<span class="shrink-0 rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-400">Sen</span>` : ''}
+                </div>
+                <div class="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                  <span>${esc(u.role)}</span>
+                  <span>· ${timeAgo(u.lastSeen)}</span>
+                </div>
+              </div>
+            </div>
+            ${canKick ? `
+              <button
+                type="button"
+                data-kick-user-ids="${esc(u.ids.join(','))}"
+                data-kick-user-name="${esc(u.name)}"
+                class="shrink-0 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-600 hover:text-white px-3 py-1.5 text-xs font-bold text-rose-400 transition"
+              >
+                Sistemden Çıkar
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
     }
 
     function renderAssignUserList(filterText = '') {
@@ -1711,80 +1825,98 @@
 
       const q = filterText.trim().toLocaleLowerCase('tr');
       const users = getUniqueUsers().filter(u =>
-        !q || u.name.toLocaleLowerCase('tr').includes(q) || u.role.toLocaleLowerCase('tr').includes(q)
+        !q || u.name.toLocaleLowerCase('tr').includes(q) || (u.role || '').toLocaleLowerCase('tr').includes(q)
       );
 
       if (countEl) countEl.textContent = `${users.length} kişi`;
 
       if (!users.length) {
-        listEl.innerHTML = `<div class="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 p-4 text-center text-xs text-zinc-500">Eşleşen kullanıcı bulunamadı. Aşağıdan isim yazarak zimmetleyebilirsin.</div>`;
+        listEl.innerHTML = `<div class="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 p-4 text-center text-xs text-zinc-500">Eşleşen kullanıcı bulunamadı. Alttan elle isim yazabilirsiniz.</div>`;
         return;
       }
 
       listEl.innerHTML = users.map(u => {
         const color = ROLE_COLORS[u.role] || '#f43f5e';
-        const label = `${u.name} (${u.role})`;
         return `
-          <button
-            type="button"
-            data-pick-user="${esc(label)}"
-            class="w-full flex items-center justify-between gap-2 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 hover:border-rose-500/60 hover:bg-rose-500/5 px-3.5 py-2.5 text-left transition"
-          >
-            <div class="flex items-center gap-2.5 min-w-0">
-              <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${color}"></span>
-              <span class="truncate text-sm font-bold text-zinc-900 dark:text-zinc-100">${esc(u.name)}</span>
-            </div>
-            <span class="shrink-0 rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">${esc(u.role)}</span>
-          </button>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-pick-user="${esc(u.name)}"
+              class="flex-1 flex items-center justify-between gap-2 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 hover:border-rose-500 px-3.5 py-2.5 text-left transition"
+            >
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${color}"></span>
+                <span class="truncate text-sm font-bold text-zinc-900 dark:text-zinc-100">${esc(u.name)}</span>
+              </div>
+              <span class="shrink-0 rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">${esc(u.role)}</span>
+            </button>
+            ${canEdit() && u.ids.length ? `
+              <button
+                type="button"
+                data-del-user-ids="${esc(u.ids.join(','))}"
+                data-del-user-name="${esc(u.name)}"
+                title="Kullanıcıyı sistemden çıkar"
+                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 text-xs font-bold text-zinc-400 hover:border-rose-500 hover:bg-rose-500/15 hover:text-rose-400 transition"
+              >
+                ✕
+              </button>
+            ` : ''}
+          </div>
         `;
       }).join('');
     }
 
-    function openAssignModal(itemId) {
-      if (!canEdit()) return;
-      const item = state.items.inventory.find(i => i.id === itemId);
+    function openAssignModal(invId) {
+      const item = state.items.inventory.find(i => i.id === invId);
       if (!item) return;
       const idEl = document.getElementById('assign-inv-id');
       const titleEl = document.getElementById('assign-inv-title');
       const searchEl = document.getElementById('assign-search');
       const customEl = document.getElementById('assign-custom-name');
+
       if (idEl) idEl.value = item.id;
-      if (titleEl) titleEl.textContent = `${item.name} (${item.cat})`;
+      if (titleEl) titleEl.textContent = item.name || 'Ekipman';
       if (searchEl) searchEl.value = '';
       if (customEl) customEl.value = '';
+
       renderAssignUserList('');
       document.getElementById('modal-assign-inv')?.classList.remove('hidden');
     }
 
     function renderScouting() {
-      const list = state.items.scouting.filter(s => matchGlobalCat(s.cat));
-      const box = document.getElementById('scout-list');
-      if (!box) return;
-      if (!list.length) {
-        box.innerHTML = `<div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-6 text-center text-xs text-zinc-500">Henüz rakip analizi girilmedi.</div>`;
+      const listEl = document.getElementById('scout-list');
+      if (!listEl) return;
+
+      const filtered = state.items.scouting.filter(s => matchCategory(s.cat));
+
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="rounded-3xl border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center text-xs text-zinc-500">Bu kategoride henüz rakip analizi yok.</div>`;
         return;
       }
 
-      const threatMap = {
-        high: { text: 'YÜKSEK TEHDİT', cls: 'bg-rose-600/20 text-rose-400 border-rose-500/40' },
-        medium: { text: 'ORTA', cls: 'bg-amber-500/20 text-amber-400 border-amber-500/40' },
-        low: { text: 'DÜŞÜK', cls: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40' }
+      const tMeta = {
+        high: { label: 'Yüksek Tehdit', cls: 'bg-rose-500/20 text-rose-400' },
+        medium: { label: 'Orta Tehdit', cls: 'bg-amber-500/20 text-amber-400' },
+        low: { label: 'Düşük Tehdit', cls: 'bg-emerald-500/20 text-emerald-400' }
       };
 
-      box.innerHTML = list.map(s => {
-        const th = threatMap[s.threat] || threatMap.medium;
+      listEl.innerHTML = filtered.map(s => {
+        const th = tMeta[s.threat || 'medium'] || tMeta.medium;
         return `
-          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 p-4 space-y-2">
+          <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 space-y-2 shadow-sm">
             <div class="flex items-start justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="rounded-lg border px-2 py-0.5 text-[10px] font-extrabold ${th.cls}">${th.text}</span>
-                <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">${esc(s.cat)}</span>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-bold">${esc(s.cat)}</span>
+                  <span class="rounded-lg px-2 py-0.5 text-[11px] font-bold ${th.cls}">${th.label}</span>
+                  <span class="text-[11px] text-zinc-400">· ${timeAgo(s.createdAt)}</span>
+                </div>
+                <h3 class="mt-1.5 text-base font-extrabold">${esc(s.name)}</h3>
+                <p class="mt-1 text-sm text-zinc-700 dark:text-zinc-300 break-words">${esc(s.notes)}</p>
+                <p class="mt-1 text-[11px] text-zinc-500">Ekleyen: ${esc(s.author || 'Ekip')}</p>
               </div>
-              ${canEdit() ? `<button type="button" data-del-scout="${esc(s.id)}" class="text-zinc-500 hover:text-rose-400 p-1 text-sm">✕</button>` : ''}
+              ${canEdit() ? `<button type="button" data-del-id="${esc(s.id)}" class="shrink-0 rounded-lg p-1 text-xs text-zinc-400 hover:text-rose-400">✕</button>` : ''}
             </div>
-            <h3 class="text-base font-extrabold">${esc(s.name)}</h3>
-            <p class="text-sm text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap">${esc(s.notes)}</p>
-            <div class="text-[11px] text-zinc-500">Ekleyen: ${esc(s.author || 'Yetkili')} · ${timeAgo(s.createdAt)}</div>
           </div>
         `;
       }).join('');
@@ -1801,36 +1933,47 @@
       renderRepairs();
       renderChecklists();
       renderInventory();
+      renderAdminUsers();
       renderScouting();
       updateProfileUI();
+      if (!document.getElementById('modal-assign-inv')?.classList.contains('hidden')) {
+        renderAssignUserList(document.getElementById('assign-search')?.value || '');
+      }
     }
 
-    // ==================== 7. SEKME GEÇİŞLERİ & ETKİLEŞİMLER ====================
     function switchTab(tabName) {
       state.activeTab = tabName;
-      document.querySelectorAll('.tab-panel').forEach(p => {
-        p.classList.toggle('hidden', p.id !== `tab-${tabName}`);
-      });
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(`tab-${tabName}`)?.classList.remove('hidden');
+
       document.querySelectorAll('.nav-btn').forEach(btn => {
         const active = btn.dataset.tab === tabName;
-        btn.classList.toggle('text-rose-500', active);
-        btn.classList.toggle('bg-rose-500/10', active);
-        btn.classList.toggle('text-zinc-500', !active);
-        btn.classList.toggle('dark:text-zinc-400', !active);
+        btn.className = 'nav-btn flex flex-col items-center justify-center rounded-2xl py-1.5 transition ' + (
+          active ? 'text-rose-500 bg-rose-500/10' : 'text-zinc-500 dark:text-zinc-400'
+        );
       });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    function bindEvents() {
+    // ==================== 7. OLAY DİNLEYİCİLERİ (EVENT LISTENERS) ====================
+    function setupEvents() {
       // PIN Girişi
       onEl('form-pin', 'submit', (e) => {
         e.preventDefault();
-        const val = (document.getElementById('input-pin')?.value || '').trim();
+        const pinIn = document.getElementById('input-pin');
+        const val = (pinIn?.value || '').trim();
         if (val === TEAM_PIN) {
           safeSet('pit_pin_ok', '1');
+          safeSet('pit_pin_ok_at', String(Date.now()));
+          if (pinIn) pinIn.value = '';
           document.getElementById('pin-overlay')?.classList.add('hidden');
           document.getElementById('pin-error')?.classList.add('hidden');
-          if (!state.userName) openProfileModal();
+          document.getElementById('pin-kicked-msg')?.classList.add('hidden');
+          if (!state.userName) {
+            openProfileModal();
+          } else {
+            hasSyncedUserOnce = true;
+            syncMyUserDirectory();
+          }
         } else {
           document.getElementById('pin-error')?.classList.remove('hidden');
         }
@@ -1838,114 +1981,114 @@
 
       // Tema & Yardım & Profil
       onEl('btn-theme', 'click', () => {
-        const next = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
-        applyTheme(next);
+        const isDark = document.documentElement.classList.contains('dark');
+        applyTheme(isDark ? 'light' : 'dark');
       });
       onEl('btn-open-help', 'click', () => document.getElementById('modal-help')?.classList.remove('hidden'));
       onEl('btn-open-profile-desktop', 'click', openProfileModal);
       onEl('btn-open-profile-mobile', 'click', openProfileModal);
-      onEl('profile-role', 'change', syncTeacherPassField);
 
-      // Profil Kaydetme
-      onEl('form-profile', 'submit', (e) => {
+      // Profil Rol Değişimi -> Öğretmen Şifre Kutusu
+      onEl('profile-role', 'change', (e) => {
+        const tBox = document.getElementById('teacher-pass-box');
+        if (!tBox) return;
+        if (e.target.value === 'Öğretmen' && state.authLevel !== 'teacher' && state.authLevel !== 'founder') {
+          tBox.classList.remove('hidden');
+        } else {
+          tBox.classList.add('hidden');
+        }
+      });
+
+      // Profil Kaydet
+      onEl('form-profile', 'submit', async (e) => {
         e.preventDefault();
-        const name = (document.getElementById('profile-name')?.value || '').trim();
-        const role = document.getElementById('profile-role')?.value || 'Mega Futro';
-        if (!name) return;
+        const nameVal = (document.getElementById('profile-name')?.value || '').trim();
+        const roleVal = document.getElementById('profile-role')?.value || 'Mega Futro';
+        if (!nameVal) return;
 
-        if (role === 'Öğretmen' && state.authLevel !== 'teacher' && state.authLevel !== 'founder') {
+        if (roleVal === 'Öğretmen' && state.authLevel !== 'teacher' && state.authLevel !== 'founder') {
           const tPass = (document.getElementById('teacher-pass-input')?.value || '').trim();
           if (!PASS_TEACHER.includes(tPass)) {
-            showToast('Hatalı öğretmen doğrulama şifresi!');
+            showToast('Öğretmen doğrulama şifresi hatalı!');
             return;
           }
           state.authLevel = 'teacher';
           safeSet('pit_auth_level', 'teacher');
-          showToast('Öğretmen yetkisi doğrulandı!');
-        } else if (role !== 'Öğretmen' && state.authLevel === 'teacher') {
-          state.authLevel = 'viewer';
-          safeSet('pit_auth_level', 'viewer');
         }
 
-        state.userName = name;
-        state.userRole = role;
-        safeSet('pit_user_name', name);
-        safeSet('pit_user_role', role);
-        syncMyUserDirectory();
+        state.userName = nameVal;
+        state.userRole = roleVal;
+        safeSet('pit_user_name', nameVal);
+        safeSet('pit_user_role', roleVal);
+        await syncMyUserDirectory();
         document.getElementById('modal-profile')?.classList.add('hidden');
         renderAll();
-        showToast('Profil güncellendi.');
+        showToast('Profil kaydedildi.');
       });
 
-      // Yetki Kilidi Aç / Kapat
+      // Yetki Kilidi Aç (Görevli / Kurucu)
       onEl('btn-admin-unlock', 'click', () => {
-        const pass = (document.getElementById('admin-pass-input')?.value || '').trim();
-        if (PASS_FOUNDER.includes(pass)) {
+        const val = (document.getElementById('admin-pass-input')?.value || '').trim();
+        if (PASS_FOUNDER.includes(val)) {
           state.authLevel = 'founder';
           safeSet('pit_auth_level', 'founder');
-          showToast('👑 Kurucu yetkisi aktif edildi!');
-        } else if (PASS_STAFF.includes(pass)) {
+          showToast('👑 Kurucu yetkisi aktif!');
+        } else if (PASS_STAFF.includes(val)) {
           state.authLevel = 'staff';
           safeSet('pit_auth_level', 'staff');
-          showToast('🔑 Görevli / Yetkili düzenleme açıldı!');
+          showToast('🔑 Görevli / Yetkili kilidi açıldı!');
         } else {
-          showToast('Hatalı yetki şifresi!');
+          showToast('Hatalı şifre!');
           return;
         }
-        const aIn = document.getElementById('admin-pass-input');
-        if (aIn) aIn.value = '';
+        const aPass = document.getElementById('admin-pass-input');
+        if (aPass) aPass.value = '';
         renderAll();
       });
 
+      // Yetki Kilidi Kapat
       onEl('btn-admin-lock', 'click', () => {
         state.authLevel = 'viewer';
         safeSet('pit_auth_level', 'viewer');
-        if (state.userRole === 'Öğretmen') {
-          state.userRole = 'Mega Futro';
-          safeSet('pit_user_role', 'Mega Futro');
-        }
         renderAll();
-        showToast('Salt okunur moda geçildi.');
+        showToast('Salt okunur izleyici moduna geçildi.');
       });
 
-      // Kurucu Araçları
+      // Kurucu: Logo Yükle
       onEl('input-logo-file', 'change', (e) => {
         const file = e.target.files?.[0];
-        if (!file || !isFounder()) return;
+        if (!file) return;
         const reader = new FileReader();
         reader.onload = async () => {
-          const img = new Image();
-          img.onload = async () => {
-            const canvas = document.createElement('canvas');
-            const size = 160;
-            canvas.width = size;
-            canvas.height = size;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(img, 0, 0, size, size);
-            const dataUrl = canvas.toDataURL('image/png', 0.85);
-            await saveRecord('settings', 'branding', { logoDataUrl: dataUrl });
-            showToast('Okul logosu tüm cihazlara güncellendi!');
-          };
-          img.src = reader.result;
+          const dataUrl = String(reader.result || '');
+          if (dataUrl.length > 350000) {
+            showToast('Logo dosyası çok büyük (en fazla ~250KB).');
+            return;
+          }
+          await saveRecord('settings', 'school_logo', { url: dataUrl });
+          showToast('Okul logosu güncellendi!');
         };
         reader.readAsDataURL(file);
       });
 
+      // Kurucu: Biten Maçları Temizle
       onEl('btn-clear-done-matches', 'click', () => {
         const done = state.items.matches.filter(m => m.status === 'done');
-        if (!done.length) { showToast('Temizlenecek bitmiş maç yok.'); return; }
-        askConfirm(`${done.length} adet bitmiş maçı silmek istiyor musun?`, async () => {
+        if (!done.length) {
+          showToast('Temizlenecek bitmiş maç yok.');
+          return;
+        }
+        askConfirm(`${done.length} bitmiş maçı silmek istiyor musunuz?`, async () => {
           for (const m of done) await deleteRecord(m.id);
           showToast('Biten maçlar temizlendi.');
         });
       });
 
-      // Duyuru Panosu Aç/Kapat & Sesli Uyarı
+      // Duyuru Paneli Aç/Kapat & Sesli Uyarı
       onEl('btn-toggle-ann', 'click', () => {
         state.annOpen = !state.annOpen;
-        document.getElementById('ann-body')?.classList.toggle('hidden', !state.annOpen);
+        renderAnnouncements();
       });
-
       onEl('btn-toggle-sound', 'click', () => {
         state.soundEnabled = !state.soundEnabled;
         const btn = document.getElementById('btn-toggle-sound');
@@ -1953,36 +2096,55 @@
       });
 
       // Modal Açma Butonları
-      onEl('btn-open-ann-modal', 'click', () => document.getElementById('modal-ann')?.classList.remove('hidden'));
-      onEl('btn-open-match-modal', 'click', () => document.getElementById('modal-match')?.classList.remove('hidden'));
-      onEl('btn-open-battery-modal', 'click', () => document.getElementById('modal-battery')?.classList.remove('hidden'));
-      onEl('btn-open-repair-modal', 'click', () => document.getElementById('modal-repair')?.classList.remove('hidden'));
-      onEl('btn-open-inv-modal', 'click', () => document.getElementById('modal-inv')?.classList.remove('hidden'));
-      onEl('btn-open-scout-modal', 'click', () => document.getElementById('modal-scout')?.classList.remove('hidden'));
-
+      onEl('btn-open-ann-modal', 'click', () => {
+        document.getElementById('form-ann')?.reset();
+        document.getElementById('modal-ann')?.classList.remove('hidden');
+      });
+      onEl('btn-open-match-modal', 'click', () => {
+        document.getElementById('form-match')?.reset();
+        document.getElementById('modal-match')?.classList.remove('hidden');
+      });
+      onEl('btn-open-battery-modal', 'click', () => {
+        document.getElementById('form-battery')?.reset();
+        document.getElementById('modal-battery')?.classList.remove('hidden');
+      });
+      onEl('btn-open-repair-modal', 'click', () => {
+        document.getElementById('form-repair')?.reset();
+        document.getElementById('modal-repair')?.classList.remove('hidden');
+      });
       onEl('btn-open-check-modal', 'click', () => {
-        const targetEl = document.getElementById('check-target-robot-id');
-        const titleEl = document.getElementById('check-modal-title');
-        const nameEl = document.getElementById('check-robot-name');
-        if (targetEl) targetEl.value = '';
-        if (titleEl) titleEl.textContent = 'Yeni Robot Muayenesi';
+        document.getElementById('form-check')?.reset();
+        document.getElementById('check-target-robot-id').value = '';
+        document.getElementById('check-modal-title').textContent = 'Yeni Robot Muayenesi';
         document.getElementById('check-robot-fields')?.classList.remove('hidden');
         document.getElementById('check-item-field')?.classList.add('hidden');
-        if (nameEl) nameEl.value = '';
         document.getElementById('modal-check')?.classList.remove('hidden');
       });
-
-      // Varsayılan Envanter Yükle
-      onEl('btn-load-default-inv', 'click', async () => {
-        if (!canEdit()) return;
-        for (const it of DEFAULT_INVENTORY) {
-          const exists = state.items.inventory.some(x => x.name === it.name);
-          if (!exists) await saveRecord('inventory', uid('inv'), { ...it, holder: '' });
-        }
-        showToast('Varsayılan pit ekipmanları yüklendi.');
+      onEl('btn-open-inv-modal', 'click', () => {
+        document.getElementById('form-inv')?.reset();
+        document.getElementById('modal-inv')?.classList.remove('hidden');
+      });
+      onEl('btn-open-scout-modal', 'click', () => {
+        document.getElementById('form-scout')?.reset();
+        document.getElementById('modal-scout')?.classList.remove('hidden');
       });
 
-      // Form Gönderimleri
+      // Varsayılan Envanteri Yükle
+      onEl('btn-load-default-inv', 'click', () => {
+        askConfirm('Varsayılan pit ekipmanları envantere eklensin mi?', async () => {
+          for (const item of DEFAULT_INVENTORY) {
+            await saveRecord('inventory', uid('inv'), {
+              name: item.name,
+              cat: item.cat,
+              qty: item.qty,
+              holder: ''
+            });
+          }
+          showToast('Varsayılan ekipmanlar yüklendi.');
+        });
+      });
+
+      // Form Submit İşleyicileri
       onEl('form-ann', 'submit', async (e) => {
         e.preventDefault();
         const cat = document.getElementById('ann-cat')?.value || 'Tümü';
@@ -1991,11 +2153,9 @@
         await saveRecord('announcements', uid('ann'), {
           cat,
           text,
-          authorName: state.userName || 'Yetkili',
-          authorRole: state.userRole || 'Genel',
+          author: state.userName || getAuthLabel(),
           createdAt: Date.now()
         });
-        document.getElementById('form-ann')?.reset();
         document.getElementById('modal-ann')?.classList.add('hidden');
         showToast('Duyuru yayınlandı.');
       });
@@ -2008,8 +2168,9 @@
         const arena = (document.getElementById('match-arena')?.value || '').trim();
         const note = (document.getElementById('match-note')?.value || '').trim();
         if (!robot || !time) return;
-        await saveRecord('matches', uid('mat'), { robot, cat, time, arena, note, status: 'waiting', result: '' });
-        document.getElementById('form-match')?.reset();
+        await saveRecord('matches', uid('mat'), {
+          robot, cat, time, arena, note, status: 'waiting', result: ''
+        });
         document.getElementById('modal-match')?.classList.add('hidden');
         showToast('Maç eklendi.');
       });
@@ -2019,11 +2180,10 @@
         const name = (document.getElementById('bat-name')?.value || '').trim();
         const cat = document.getElementById('bat-cat')?.value || 'Mega Futro';
         const type = (document.getElementById('bat-type')?.value || '').trim();
-        const voltage = (document.getElementById('bat-volt')?.value || '').trim();
+        const volt = (document.getElementById('bat-volt')?.value || '').trim();
         const status = document.getElementById('bat-status')?.value || 'ready';
         if (!name) return;
-        await saveRecord('batteries', uid('bat'), { name, cat, type, voltage, status });
-        document.getElementById('form-battery')?.reset();
+        await saveRecord('batteries', uid('bat'), { name, cat, type, volt, status });
         document.getElementById('modal-battery')?.classList.add('hidden');
         showToast('Pil eklendi.');
       });
@@ -2031,11 +2191,11 @@
       onEl('form-voltage', 'submit', async (e) => {
         e.preventDefault();
         const id = document.getElementById('volt-bat-id')?.value;
-        const voltage = (document.getElementById('volt-new-val')?.value || '').trim();
+        const volt = (document.getElementById('volt-new-val')?.value || '').trim();
         const bat = state.items.batteries.find(b => b.id === id);
-        if (!bat || !voltage) return;
-        const { id: _id, ...rest } = bat;
-        await saveRecord('batteries', id, { ...rest, voltage });
+        if (!bat || !volt) return;
+        const { id: _ignore, ...rest } = bat;
+        await saveRecord('batteries', id, { ...rest, volt });
         document.getElementById('modal-voltage')?.classList.add('hidden');
         showToast('Voltaj güncellendi.');
       });
@@ -2044,19 +2204,14 @@
         e.preventDefault();
         const robot = (document.getElementById('rep-robot')?.value || '').trim();
         const cat = document.getElementById('rep-cat')?.value || 'Mega Futro';
-        const urgency = document.getElementById('rep-urgency')?.value || 'urgent';
+        const urgency = document.getElementById('rep-urgency')?.value || 'normal';
         const desc = (document.getElementById('rep-desc')?.value || '').trim();
         if (!robot || !desc) return;
         await saveRecord('repairs', uid('rep'), {
-          robot,
-          cat,
-          urgency,
-          desc,
-          resolved: false,
-          reporter: state.userName || 'Yetkili',
+          robot, cat, urgency, desc, status: 'open',
+          author: state.userName || getAuthLabel(),
           createdAt: Date.now()
         });
-        document.getElementById('form-repair')?.reset();
         document.getElementById('modal-repair')?.classList.add('hidden');
         showToast('Arıza kaydı açıldı.');
       });
@@ -2067,23 +2222,24 @@
         if (targetId) {
           const text = (document.getElementById('check-item-text')?.value || '').trim();
           const card = state.items.checklists.find(c => c.id === targetId);
-          if (!text || !card) return;
+          if (!card || !text) return;
           const items = [...(card.items || []), { text, done: false }];
-          const { id: _id, ...rest } = card;
+          const { id: _ignore, ...rest } = card;
           await saveRecord('checklists', targetId, { ...rest, items });
-          showToast('Kontrol maddesi eklendi.');
+          document.getElementById('modal-check')?.classList.add('hidden');
+          showToast('Madde eklendi.');
         } else {
           const robot = (document.getElementById('check-robot-name')?.value || '').trim();
           const cat = document.getElementById('check-cat')?.value || 'Mega Futro';
           const loadDef = document.getElementById('check-load-defaults')?.checked;
-          if (!robot) { showToast('Robot adını girin.'); return; }
+          if (!robot) return;
           const items = loadDef
-            ? (DEFAULT_CHECKLISTS[cat] || DEFAULT_CHECKLISTS['Mega Futro']).map(t => ({ text: t, done: false }))
+            ? (DEFAULT_CHECKLISTS[cat] || ['Pil dolu', 'Bağlantılar sıkı']).map(t => ({ text: t, done: false }))
             : [];
           await saveRecord('checklists', uid('chk'), { robot, cat, items });
-          showToast(`${robot} muayene kartı oluşturuldu.`);
+          document.getElementById('modal-check')?.classList.add('hidden');
+          showToast('Robot muayenesi oluşturuldu.');
         }
-        document.getElementById('modal-check')?.classList.add('hidden');
       });
 
       onEl('form-inv', 'submit', async (e) => {
@@ -2093,23 +2249,23 @@
         const qty = Number(document.getElementById('inv-qty')?.value || 1);
         if (!name) return;
         await saveRecord('inventory', uid('inv'), { name, cat, qty, holder: '' });
-        document.getElementById('form-inv')?.reset();
         document.getElementById('modal-inv')?.classList.add('hidden');
         showToast('Ekipman eklendi.');
       });
 
+      // Zimmet Arama & Özel İsimle Zimmetleme
       onEl('assign-search', 'input', (e) => {
         renderAssignUserList(e.target.value || '');
       });
 
       onEl('form-assign-custom', 'submit', async (e) => {
         e.preventDefault();
-        const itemId = document.getElementById('assign-inv-id')?.value;
+        const invId = document.getElementById('assign-inv-id')?.value;
         const customName = (document.getElementById('assign-custom-name')?.value || '').trim();
-        const item = state.items.inventory.find(i => i.id === itemId);
+        const item = state.items.inventory.find(i => i.id === invId);
         if (!item || !customName) return;
-        const { id: _id, ...rest } = item;
-        await saveRecord('inventory', item.id, { ...rest, holder: customName });
+        const { id: _ignore, ...rest } = item;
+        await saveRecord('inventory', invId, { ...rest, holder: customName });
         document.getElementById('modal-assign-inv')?.classList.add('hidden');
         showToast(`${item.name} → ${customName} üzerine zimmetlendi.`);
       });
@@ -2122,14 +2278,10 @@
         const notes = (document.getElementById('scout-notes')?.value || '').trim();
         if (!name || !notes) return;
         await saveRecord('scouting', uid('sct'), {
-          name,
-          cat,
-          threat,
-          notes,
-          author: state.userName || 'Yetkili',
+          name, cat, threat, notes,
+          author: state.userName || getAuthLabel(),
           createdAt: Date.now()
         });
-        document.getElementById('form-scout')?.reset();
         document.getElementById('modal-scout')?.classList.add('hidden');
         showToast('Rakip analizi kaydedildi.');
       });
@@ -2140,17 +2292,17 @@
         document.getElementById('modal-confirm')?.classList.add('hidden');
       });
       onEl('btn-confirm-ok', 'click', async () => {
-        const cb = confirmCb;
+        const fn = confirmCb;
         confirmCb = null;
         document.getElementById('modal-confirm')?.classList.add('hidden');
-        if (cb) await cb();
+        if (fn) await fn();
       });
 
-      // Genel Tıklama Delegasyonu
+      // Global Tıklama Delegasyonu
       document.addEventListener('click', async (e) => {
         const target = e.target;
 
-        // Modal Kapatma
+        // Modal kapatma
         const closeBtn = target.closest('[data-close]');
         if (closeBtn) {
           document.getElementById(closeBtn.dataset.close)?.classList.add('hidden');
@@ -2161,229 +2313,262 @@
           return;
         }
 
-        // Alt Navigasyon & Özet Kartı Atlama
-        const navBtn = target.closest('.nav-btn');
-        if (navBtn) { switchTab(navBtn.dataset.tab); return; }
+        // Alt navigasyon ve özet kartlarından sekme geçişi
+        const navBtn = target.closest('[data-tab], [data-jump]');
+        if (navBtn) {
+          switchTab(navBtn.dataset.tab || navBtn.dataset.jump);
+          return;
+        }
 
-        const jumpBtn = target.closest('[data-jump]');
-        if (jumpBtn) { switchTab(jumpBtn.dataset.jump); return; }
+        // Global kategori filtresi
+        const gcat = target.closest('[data-gcat]');
+        if (gcat) {
+          state.globalCat = gcat.dataset.gcat;
+          renderAll();
+          return;
+        }
 
-        // Global & Duyuru Kategorileri
-        const gCat = target.closest('.gcat-btn');
-        if (gCat) { state.globalCat = gCat.dataset.gcat; renderAll(); return; }
+        // Duyuru kategori filtresi
+        const acat = target.closest('[data-acat]');
+        if (acat) {
+          state.annCat = acat.dataset.acat;
+          renderCategoryBars();
+          renderAnnouncements();
+          return;
+        }
 
-        const aCat = target.closest('.acat-btn');
-        if (aCat) { state.annCat = aCat.dataset.acat; renderCategoryBars(); renderAnnouncements(); return; }
-
-        // Sekme Filtreleri
-        const mFilter = target.closest('.mfilter-btn');
-        if (mFilter) {
-          state.matchFilter = mFilter.dataset.mfilter;
+        // Maç / Pil / Arıza alt filtreleri
+        const mfilter = target.closest('[data-mfilter]');
+        if (mfilter) {
+          state.matchFilter = mfilter.dataset.mfilter;
           document.querySelectorAll('.mfilter-btn').forEach(b => {
             const act = b.dataset.mfilter === state.matchFilter;
-            b.className = `mfilter-btn rounded-full px-4 py-1.5 text-xs font-bold border ${act ? 'border-rose-500 bg-rose-950/40 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'}`;
+            b.className = 'mfilter-btn rounded-full px-4 py-1.5 text-xs font-bold border ' + (act ? 'border-rose-500 bg-rose-950/40 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400');
           });
           renderMatches();
           return;
         }
 
-        const bFilter = target.closest('.bfilter-btn');
-        if (bFilter) {
-          state.batteryFilter = bFilter.dataset.bfilter;
+        const bfilter = target.closest('[data-bfilter]');
+        if (bfilter) {
+          state.batteryFilter = bfilter.dataset.bfilter;
           document.querySelectorAll('.bfilter-btn').forEach(b => {
             const act = b.dataset.bfilter === state.batteryFilter;
-            b.className = `bfilter-btn rounded-full px-3.5 py-1.5 text-xs font-bold border ${act ? 'border-rose-500 bg-rose-950/40 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'}`;
+            b.className = 'bfilter-btn rounded-full px-3.5 py-1.5 text-xs font-bold border ' + (act ? 'border-rose-500 bg-rose-950/40 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400');
           });
           renderBatteries();
           return;
         }
 
-        const rFilter = target.closest('.rfilter-btn');
-        if (rFilter) {
-          state.repairFilter = rFilter.dataset.rfilter;
+        const rfilter = target.closest('[data-rfilter]');
+        if (rfilter) {
+          state.repairFilter = rfilter.dataset.rfilter;
           document.querySelectorAll('.rfilter-btn').forEach(b => {
             const act = b.dataset.rfilter === state.repairFilter;
-            b.className = `rfilter-btn rounded-full px-4 py-1.5 text-xs font-bold border ${act ? 'border-rose-500 bg-rose-950/40 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'}`;
+            b.className = 'rfilter-btn rounded-full px-4 py-1.5 text-xs font-bold border ' + (act ? 'border-rose-500 bg-rose-950/40 text-white' : 'border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400');
           });
           renderRepairs();
           return;
         }
 
-        // Yetkili Aksiyonları
-        const delAnn = target.closest('[data-del-ann]');
-        if (delAnn) { askConfirm('Bu duyuruyu silmek istiyor musun?', () => deleteRecord(delAnn.dataset.delAnn)); return; }
+        // Genel Silme
+        const delBtn = target.closest('[data-del-id]');
+        if (delBtn && canEdit()) {
+          const id = delBtn.dataset.delId;
+          askConfirm('Bu kaydı silmek istiyor musunuz?', async () => {
+            await deleteRecord(id);
+            showToast('Kayıt silindi.');
+          });
+          return;
+        }
 
-        const delMatch = target.closest('[data-del-match]');
-        if (delMatch) { askConfirm('Bu maçı silmek istiyor musun?', () => deleteRecord(delMatch.dataset.delMatch)); return; }
-
-        const mStat = target.closest('[data-mstat]');
-        if (mStat) {
-          const [id, status] = mStat.dataset.mstat.split(':');
-          const m = state.items.matches.find(x => x.id === id);
+        // Maç Durumu & Sonucu
+        const mstatus = target.closest('[data-mstatus]');
+        if (mstatus && canEdit()) {
+          const m = state.items.matches.find(x => x.id === mstatus.dataset.mstatus);
           if (m) {
-            const { id: _id, ...rest } = m;
-            await saveRecord('matches', id, { ...rest, status });
+            const { id: _ignore, ...rest } = m;
+            await saveRecord('matches', m.id, { ...rest, status: mstatus.dataset.val });
           }
           return;
         }
 
-        const mRes = target.closest('[data-mres]');
-        if (mRes) {
-          const [id, res] = mRes.dataset.mres.split(':');
-          const m = state.items.matches.find(x => x.id === id);
+        const mresult = target.closest('[data-mresult]');
+        if (mresult && canEdit()) {
+          const m = state.items.matches.find(x => x.id === mresult.dataset.mresult);
           if (m) {
-            const { id: _id, ...rest } = m;
-            const nextRes = m.result === res ? '' : res;
-            await saveRecord('matches', id, { ...rest, result: nextRes, status: nextRes ? 'done' : rest.status });
+            const { id: _ignore, ...rest } = m;
+            const nextRes = m.result === mresult.dataset.val ? '' : mresult.dataset.val;
+            await saveRecord('matches', m.id, { ...rest, result: nextRes, status: 'done' });
           }
           return;
         }
 
-        const bStat = target.closest('[data-bstat]');
-        if (bStat) {
-          const [id, status] = bStat.dataset.bstat.split(':');
-          const b = state.items.batteries.find(x => x.id === id);
+        // Pil Durumu & Voltaj
+        const bstatus = target.closest('[data-bstatus]');
+        if (bstatus && canEdit()) {
+          const b = state.items.batteries.find(x => x.id === bstatus.dataset.bstatus);
           if (b) {
-            const { id: _id, ...rest } = b;
-            await saveRecord('batteries', id, { ...rest, status });
+            const { id: _ignore, ...rest } = b;
+            await saveRecord('batteries', b.id, { ...rest, status: bstatus.dataset.val });
           }
           return;
         }
 
         const editVolt = target.closest('[data-edit-volt]');
-        if (editVolt) {
+        if (editVolt && canEdit()) {
           const b = state.items.batteries.find(x => x.id === editVolt.dataset.editVolt);
           if (b) {
             document.getElementById('volt-bat-id').value = b.id;
             document.getElementById('volt-bat-title').textContent = `${b.name} (${b.cat})`;
-            document.getElementById('volt-new-val').value = b.voltage || '';
+            document.getElementById('volt-new-val').value = b.volt || '';
             document.getElementById('modal-voltage')?.classList.remove('hidden');
           }
           return;
         }
 
-        const delBat = target.closest('[data-del-bat]');
-        if (delBat) { askConfirm('Bu pili silmek istiyor musun?', () => deleteRecord(delBat.dataset.delBat)); return; }
-
-        const toggleRep = target.closest('[data-toggle-rep]');
-        if (toggleRep) {
-          const r = state.items.repairs.find(x => x.id === toggleRep.dataset.toggleRep);
+        // Arıza Çözüldü / Tekrar Aç
+        const togRep = target.closest('[data-toggle-repair]');
+        if (togRep && canEdit()) {
+          const r = state.items.repairs.find(x => x.id === togRep.dataset.toggleRepair);
           if (r) {
-            const { id: _id, ...rest } = r;
-            await saveRecord('repairs', r.id, { ...rest, resolved: !r.resolved });
+            const { id: _ignore, ...rest } = r;
+            const nextStatus = r.status === 'resolved' ? 'open' : 'resolved';
+            await saveRecord('repairs', r.id, { ...rest, status: nextStatus });
+            showToast(nextStatus === 'resolved' ? 'Arıza çözüldü işaretlendi.' : 'Arıza tekrar açıldı.');
           }
           return;
         }
 
-        const delRep = target.closest('[data-del-rep]');
-        if (delRep) { askConfirm('Bu arıza kaydını silmek istiyor musun?', () => deleteRecord(delRep.dataset.delRep)); return; }
+        // Muayene: Madde Tikleme, Ekleme, Silme, Sıfırlama
+        const togCitem = target.closest('[data-toggle-citem]');
+        if (togCitem && canEdit()) {
+          const card = state.items.checklists.find(c => c.id === togCitem.dataset.toggleCitem);
+          const idx = Number(togCitem.dataset.idx);
+          if (card && Array.isArray(card.items) && card.items[idx]) {
+            const items = card.items.map((it, i) => i === idx ? { ...it, done: !it.done } : it);
+            const { id: _ignore, ...rest } = card;
+            await saveRecord('checklists', card.id, { ...rest, items });
+          }
+          return;
+        }
 
-        const addCheckItem = target.closest('[data-add-checkitem]');
-        if (addCheckItem) {
-          const card = state.items.checklists.find(c => c.id === addCheckItem.dataset.addCheckitem);
+        const addCitem = target.closest('[data-add-check-item]');
+        if (addCitem && canEdit()) {
+          const card = state.items.checklists.find(c => c.id === addCitem.dataset.addCheckItem);
           if (card) {
+            document.getElementById('form-check')?.reset();
             document.getElementById('check-target-robot-id').value = card.id;
             document.getElementById('check-modal-title').textContent = `${card.robot} — Madde Ekle`;
             document.getElementById('check-robot-fields')?.classList.add('hidden');
             document.getElementById('check-item-field')?.classList.remove('hidden');
-            document.getElementById('check-item-text').value = '';
             document.getElementById('modal-check')?.classList.remove('hidden');
           }
           return;
         }
 
-        const toggleCheckItem = target.closest('[data-toggle-checkitem]');
-        if (toggleCheckItem) {
-          const [id, idxStr] = toggleCheckItem.dataset.toggleCheckitem.split(':');
-          const card = state.items.checklists.find(c => c.id === id);
-          if (card) {
-            const idx = Number(idxStr);
-            const items = (card.items || []).map((it, i) => i === idx ? { ...it, done: !it.done } : it);
-            const { id: _id, ...rest } = card;
-            await saveRecord('checklists', id, { ...rest, items });
-          }
-          return;
-        }
-
-        const delCheckItem = target.closest('[data-del-checkitem]');
-        if (delCheckItem) {
-          const [id, idxStr] = delCheckItem.dataset.delCheckitem.split(':');
-          const card = state.items.checklists.find(c => c.id === id);
-          if (card) {
-            const idx = Number(idxStr);
-            const items = (card.items || []).filter((_, i) => i !== idx);
-            const { id: _id, ...rest } = card;
-            await saveRecord('checklists', id, { ...rest, items });
+        const delCitem = target.closest('[data-del-citem]');
+        if (delCitem && canEdit()) {
+          const card = state.items.checklists.find(c => c.id === delCitem.dataset.delCitem);
+          const idx = Number(delCitem.dataset.idx);
+          if (card && Array.isArray(card.items)) {
+            const items = card.items.filter((_, i) => i !== idx);
+            const { id: _ignore, ...rest } = card;
+            await saveRecord('checklists', card.id, { ...rest, items });
           }
           return;
         }
 
         const resetCheck = target.closest('[data-reset-check]');
-        if (resetCheck) {
+        if (resetCheck && canEdit()) {
           const card = state.items.checklists.find(c => c.id === resetCheck.dataset.resetCheck);
           if (card) {
-            const items = (card.items || []).map(it => ({ ...it, done: false }));
-            const { id: _id, ...rest } = card;
-            await saveRecord('checklists', card.id, { ...rest, items });
-            showToast(`${card.robot} muayenesi sıfırlandı.`);
+            askConfirm(`"${card.robot}" muayene tiklerini sıfırlamak istiyor musunuz?`, async () => {
+              const items = (card.items || []).map(it => ({ ...it, done: false }));
+              const { id: _ignore, ...rest } = card;
+              await saveRecord('checklists', card.id, { ...rest, items });
+              showToast(`${card.robot} muayenesi sıfırlandı.`);
+            });
           }
           return;
         }
 
-        const delCheck = target.closest('[data-del-check]');
-        if (delCheck) {
-          askConfirm('Bu robotun muayene kartını silmek istiyor musun?', () => deleteRecord(delCheck.dataset.delCheck));
+        // Envanter: Zimmetle Modalı Aç
+        const openAssign = target.closest('[data-open-assign]');
+        if (openAssign && canEdit()) {
+          openAssignModal(openAssign.dataset.openAssign);
           return;
         }
 
-        const assignInv = target.closest('[data-assign-inv]');
-        if (assignInv) {
-          openAssignModal(assignInv.dataset.assignInv);
-          return;
-        }
-
+        // Envanter: Listeden Kullanıcı Seçip Zimmetle
         const pickUser = target.closest('[data-pick-user]');
-        if (pickUser) {
-          const itemId = document.getElementById('assign-inv-id')?.value;
-          const chosen = pickUser.dataset.pickUser;
-          const item = state.items.inventory.find(i => i.id === itemId);
-          if (item && chosen) {
-            const { id: _id, ...rest } = item;
-            await saveRecord('inventory', item.id, { ...rest, holder: chosen });
+        if (pickUser && canEdit()) {
+          const invId = document.getElementById('assign-inv-id')?.value;
+          const userName = pickUser.dataset.pickUser;
+          const item = state.items.inventory.find(i => i.id === invId);
+          if (item && userName) {
+            const { id: _ignore, ...rest } = item;
+            await saveRecord('inventory', invId, { ...rest, holder: userName });
             document.getElementById('modal-assign-inv')?.classList.add('hidden');
-            showToast(`${item.name} → ${chosen} üzerine zimmetlendi.`);
+            showToast(`${item.name} → ${userName} üzerine zimmetlendi.`);
           }
           return;
         }
 
+        // Kullanıcıyı Sistemden Çıkar (Hem Admin Listesi hem Zimmet Modalı)
+        const delUser = target.closest('[data-del-user-ids], [data-kick-user-ids]');
+        if (delUser && canEdit()) {
+          const rawIds = delUser.dataset.kickUserIds || delUser.dataset.delUserIds || '';
+          const ids = rawIds.split(',').filter(Boolean);
+          const uName = delUser.dataset.kickUserName || delUser.dataset.delUserName || 'Bu kullanıcıyı';
+          if (ids.length) {
+            askConfirm(`"${uName}" kullanıcısını sistemden çıkarmak istiyor musun? Tekrar PIN (352026) girmesi gerekecek.`, async () => {
+              const nowTs = Date.now();
+              for (const id of ids) {
+                await saveRecord('kicks', `kick_${id}`, { kickedAt: nowTs, name: uName });
+                await deleteRecord(id);
+              }
+              renderAssignUserList(document.getElementById('assign-search')?.value || '');
+              showToast(`${uName} sistemden çıkarıldı.`);
+            });
+          }
+          return;
+        }
+
+        // Envanter: Zimmeti Kaldır (İade Et)
         const returnInv = target.closest('[data-return-inv]');
-        if (returnInv) {
+        if (returnInv && canEdit()) {
           const item = state.items.inventory.find(i => i.id === returnInv.dataset.returnInv);
           if (item) {
-            const { id: _id, ...rest } = item;
+            const { id: _ignore, ...rest } = item;
             await saveRecord('inventory', item.id, { ...rest, holder: '' });
-            showToast(`${item.name} pit masasına iade edildi.`);
+            showToast(`${item.name} iade alındı.`);
           }
           return;
         }
-
-        const delInv = target.closest('[data-del-inv]');
-        if (delInv) { askConfirm('Bu ekipmanı silmek istiyor musun?', () => deleteRecord(delInv.dataset.delInv)); return; }
-
-        const delScout = target.closest('[data-del-scout]');
-        if (delScout) { askConfirm('Bu rakip analizini silmek istiyor musun?', () => deleteRecord(delScout.dataset.delScout)); return; }
       });
     }
 
     // ==================== 8. BAŞLATMA ====================
-    applyTheme(safeGet('pit_theme', 'dark'));
-    if (safeGet('pit_pin_ok') === '1') {
-      document.getElementById('pin-overlay')?.classList.add('hidden');
+    function bootstrap() {
+      applyTheme(safeGet('pit_theme', 'dark'));
+      setupEvents();
+
+      if (safeGet('pit_pin_ok') === '1') {
+        document.getElementById('pin-overlay')?.classList.add('hidden');
+        if (!state.userName) openProfileModal();
+      }
+
+      renderAll();
+      initRealtimeDatabase();
+      setInterval(updateCountdown, 1000);
     }
-    bindEvents();
-    renderAll();
-    initDatabase();
-    setInterval(updateCountdown, 1000);
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootstrap);
+    } else {
+      bootstrap();
+    }
   </script>
 </body>
 </html>
