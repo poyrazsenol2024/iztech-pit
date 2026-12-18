@@ -312,7 +312,7 @@
       <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-base font-bold">Pit Envanter & Zimmet</h2>
-          <p class="text-xs text-zinc-500 dark:text-zinc-400">Tornavida, havya, yedek parça ve aletlerin kimde olduğunu takip et.</p>
+          <p class="text-xs text-zinc-500 dark:text-zinc-400">Emanet verilen ekipmanlar stoktan düşer, iade edildiğinde otomatik geri eklenir.</p>
         </div>
         <div class="auth-only hidden flex items-center gap-2">
           <button id="btn-load-default-inv" type="button" class="rounded-xl border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 px-3 py-2 text-xs font-bold transition">
@@ -331,7 +331,7 @@
         <div class="flex items-center justify-between gap-2">
           <div>
             <h3 class="text-sm sm:text-base font-bold">👥 Sisteme Giren Kullanıcılar</h3>
-            <p class="text-xs text-zinc-500 dark:text-zinc-400">Çıkarılan kullanıcılar anında PIN (352026) ekranına düşer ve şifreyle tekrar girebilir.</p>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400">Kullanıcıların yetki durumunu görebilir, çıkardığınız kişileri anında PIN (352026) ekranına yönlendirebilirsiniz.</p>
           </div>
           <span id="admin-users-count" class="shrink-0 rounded-full bg-zinc-200 dark:bg-zinc-800 px-2.5 py-1 text-xs font-bold text-zinc-700 dark:text-zinc-300">0 kişi</span>
         </div>
@@ -692,7 +692,7 @@
       <form id="form-inv" class="mt-4 space-y-3">
         <div>
           <label class="block text-xs font-semibold text-zinc-500 mb-1">Ekipman Adı</label>
-          <input id="inv-name" type="text" required placeholder="Örn: Alyan Takımı" class="w-full rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2.5 text-sm" />
+          <input id="inv-name" type="text" required placeholder="Örn: Yedek Motor" class="w-full rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2.5 text-sm" />
         </div>
         <div class="grid grid-cols-2 gap-2.5">
           <div>
@@ -708,7 +708,7 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-zinc-500 mb-1">Adet</label>
+            <label class="block text-xs font-semibold text-zinc-500 mb-1">Toplam Adet</label>
             <input id="inv-qty" type="number" min="1" value="1" class="w-full rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2.5 text-sm" />
           </div>
         </div>
@@ -730,6 +730,19 @@
 
       <input id="assign-inv-id" type="hidden" />
 
+      <!-- Verilecek Adet Seçici -->
+      <div id="assign-qty-row" class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 px-3.5 py-2.5">
+        <div>
+          <div class="text-xs font-bold text-zinc-800 dark:text-zinc-200">Emanet Verilecek Adet</div>
+          <div id="assign-avail-label" class="text-[11px] text-emerald-500 font-semibold">Mevcut: 1 / 1 adet</div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-assign-qty-minus" type="button" class="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-sm font-extrabold">−</button>
+          <input id="assign-qty" type="number" min="1" value="1" class="w-12 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 py-1 text-center text-sm font-extrabold focus:border-rose-500 focus:outline-none" />
+          <button id="btn-assign-qty-plus" type="button" class="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-sm font-extrabold">+</button>
+        </div>
+      </div>
+
       <div>
         <input
           id="assign-search"
@@ -745,7 +758,7 @@
           <span>Uygulamaya Giren Kullanıcılar</span>
           <span id="assign-user-count">0 kişi</span>
         </div>
-        <div id="assign-user-list" class="max-h-60 overflow-y-auto space-y-1.5 pr-0.5"></div>
+        <div id="assign-user-list" class="max-h-56 overflow-y-auto space-y-1.5 pr-0.5"></div>
       </div>
 
       <form id="form-assign-custom" class="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex gap-2">
@@ -812,7 +825,7 @@
       <div class="space-y-2 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
         <p>• <strong>Salt Okunur İzleme:</strong> Takım PIN'i ile giren herkes maçları, duyuruları, pilleri ve arızaları canlı izler.</p>
         <p>• <strong>Yetki Kilidi:</strong> Profil penceresinden <strong>Görevli / Yetkili</strong> veya <strong>Kurucu</strong> şifresi girilerek düzenleme açılır. <strong>Öğretmen</strong> yetkisi yalnızca rol <em>Öğretmen / Danışman</em> seçildiğinde doğrulama ile açılır.</p>
-        <p>• <strong>Kişiye Zimmetleme:</strong> Envanter sekmesinde "Kişiye Zimmetle" butonuna basıp uygulamaya giren ekip üyeleri arasından seçim yapabilir, ekipman geri geldiğinde zimmeti kaldırabilirsiniz.</p>
+        <p>• <strong>Adet Bazlı Zimmetleme:</strong> Envanterde bir ekipmandan birden fazla varsa farklı kişilere emanet verebilirsiniz; stok anlık düşer, iade alındığında tekrar artar.</p>
         <p>• <strong>Robot Bazlı Muayene:</strong> Kontrol sekmesinde her robot için ayrı kontrol listesi oluşturulur ve maç bitince tek tıkla sıfırlanabilir.</p>
       </div>
       <button type="button" data-close="modal-help" class="w-full rounded-xl bg-zinc-800 hover:bg-zinc-700 py-2.5 text-xs font-bold text-white">Anladım</button>
@@ -864,6 +877,8 @@
       'Tenis': '#84cc16',
       'Öğretmen': '#0ea5e9'
     };
+
+    const AUTH_RANK = { viewer: 0, staff: 1, teacher: 2, founder: 3 };
 
     const DEFAULT_CHECKLISTS = {
       'Mega Futro': ['Pil tam dolu ve cırtla sabit', 'Kumanda / alıcı bağlantısı test edildi', 'Motor sürücü bağlantıları sıkı', 'Mekanizma ve şase vidaları kontrol edildi', 'Acil durdurma anahtarı çalışıyor'],
@@ -965,6 +980,34 @@
       } catch {}
     }
 
+    function getAuthBadgeMeta(level) {
+      if (level === 'founder') return { label: 'KURUCU', cls: 'bg-amber-500/20 text-amber-400 border border-amber-500/40' };
+      if (level === 'teacher') return { label: 'ÖĞRETMEN', cls: 'bg-sky-500/20 text-sky-400 border border-sky-500/40' };
+      if (level === 'staff') return { label: 'YETKİLİ', cls: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' };
+      return { label: 'İZLEYİCİ', cls: 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400' };
+    }
+
+    // Mevcut ve yeni envanter kayıtlarını geriye dönük uyumlu şekilde çözümler
+    function getInventoryStats(item) {
+      const totalQty = Math.max(1, Number(item.qty || 1));
+      let holders = [];
+      if (Array.isArray(item.holders)) {
+        holders = item.holders
+          .filter(h => h && h.name && Number(h.qty || 0) > 0)
+          .map((h, idx) => ({
+            id: h.id || `h_${idx}`,
+            name: String(h.name),
+            qty: Math.max(1, Number(h.qty || 1)),
+            at: h.at || 0
+          }));
+      } else if (item.holder && String(item.holder).trim()) {
+        holders = [{ id: 'legacy_0', name: String(item.holder).trim(), qty: 1, at: item.updatedAt || 0 }];
+      }
+      const borrowedQty = holders.reduce((sum, h) => sum + h.qty, 0);
+      const availableQty = Math.max(0, totalQty - borrowedQty);
+      return { totalQty, holders, borrowedQty, availableQty };
+    }
+
     // ==================== 3. UYGULAMA DURUMU (STATE) ====================
     const state = {
       activeTab: 'matches',
@@ -1002,10 +1045,7 @@
     }
 
     function getAuthLabel() {
-      if (state.authLevel === 'founder') return 'KURUCU';
-      if (state.authLevel === 'teacher') return 'ÖĞRETMEN';
-      if (state.authLevel === 'staff') return 'YETKİLİ';
-      return 'İZLEYİCİ';
+      return getAuthBadgeMeta(state.authLevel).label;
     }
 
     function getOrCreateDeviceId() {
@@ -1023,6 +1063,7 @@
       await saveRecord('users', devId, {
         name: state.userName.trim(),
         role: state.userRole || 'Ekip',
+        authLevel: state.authLevel || 'viewer',
         lastSeen: Date.now()
       });
     }
@@ -1230,38 +1271,31 @@
       const displayName = state.userName || 'Misafir';
       const summaryText = `${displayName} · ${state.userRole}`;
       const dotColor = ROLE_COLORS[state.userRole] || '#f43f5e';
-      const badgeLabel = getAuthLabel();
+      const badge = getAuthBadgeMeta(state.authLevel);
 
       document.querySelectorAll('.profile-summary').forEach(el => { el.textContent = summaryText; });
       document.querySelectorAll('.profile-dot').forEach(el => { el.style.backgroundColor = dotColor; });
       document.querySelectorAll('.profile-badge').forEach(el => {
-        el.textContent = badgeLabel;
-        el.className = 'profile-badge rounded-lg px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ' + (
-          state.authLevel === 'founder' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40' :
-          state.authLevel === 'teacher' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40' :
-          state.authLevel === 'staff' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' :
-          'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
-        );
+        el.textContent = badge.label;
+        el.className = `profile-badge rounded-lg px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${badge.cls}`;
       });
 
-      // Yetkili elemanları göster/gizle
       document.querySelectorAll('.auth-only').forEach(el => {
         if (canEdit()) el.classList.remove('hidden');
         else el.classList.add('hidden');
       });
 
-      // Profil modalı içi yetki durumu
       const pill = document.getElementById('modal-auth-pill');
       const unlockRow = document.getElementById('admin-unlock-row');
       const activeBox = document.getElementById('admin-active-box');
       const activeText = document.getElementById('admin-active-text');
       const founderTools = document.getElementById('founder-tools');
 
-      if (pill) pill.textContent = canEdit() ? badgeLabel : 'SALT OKUNUR';
+      if (pill) pill.textContent = canEdit() ? badge.label : 'SALT OKUNUR';
       if (canEdit()) {
         unlockRow?.classList.add('hidden');
         activeBox?.classList.remove('hidden');
-        if (activeText) activeText.textContent = `${badgeLabel} yetkisi bu cihazda aktif.`;
+        if (activeText) activeText.textContent = `${badge.label} yetkisi bu cihazda aktif.`;
       } else {
         unlockRow?.classList.remove('hidden');
         activeBox?.classList.add('hidden');
@@ -1696,36 +1730,72 @@
       }
 
       listEl.innerHTML = filtered.map(item => {
-        const hasHolder = Boolean(item.holder);
+        const { totalQty, holders, borrowedQty, availableQty } = getInventoryStats(item);
+        const stockBadgeCls = availableQty === 0
+          ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+          : borrowedQty > 0
+            ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+            : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+
         return `
           <div class="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/75 p-4 flex flex-col justify-between gap-3 shadow-sm">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5">
-                  <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-bold">${esc(item.cat === 'Tümü' ? 'Ortak Pit' : item.cat)}</span>
-                  <span class="text-[11px] font-semibold text-zinc-500">x${esc(item.qty || 1)}</span>
+            <div class="space-y-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="rounded-lg bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-bold">${esc(item.cat === 'Tümü' ? 'Ortak Pit' : item.cat)}</span>
+                    <span class="rounded-lg px-2 py-0.5 text-[11px] font-extrabold ${stockBadgeCls}">
+                      Kalan: ${availableQty}/${totalQty}
+                    </span>
+                  </div>
+                  <h3 class="mt-1.5 text-sm sm:text-base font-extrabold truncate">${esc(item.name)}</h3>
+                  <p class="mt-0.5 text-xs ${availableQty === 0 ? 'font-bold text-rose-400' : borrowedQty > 0 ? 'font-semibold text-amber-500' : 'font-semibold text-emerald-500'}">
+                    ${borrowedQty === 0
+                      ? `✓ Tümü Pit Masasında (${totalQty} adet)`
+                      : availableQty === 0
+                        ? `⚠️ Tümü Emanette (${borrowedQty}/${totalQty})`
+                        : `📦 ${availableQty} Pit Masasında · ${borrowedQty} Emanette`}
+                  </p>
                 </div>
-                <h3 class="mt-1 text-sm sm:text-base font-extrabold truncate">${esc(item.name)}</h3>
-                <p class="mt-1 text-xs ${hasHolder ? 'font-bold text-amber-500' : 'text-emerald-500 font-semibold'}">
-                  ${hasHolder ? `👤 Zimmetli: ${esc(item.holder)}` : '✓ Pit Masasında'}
-                </p>
+                ${canEdit() ? `<button type="button" data-del-id="${esc(item.id)}" class="shrink-0 rounded-lg p-1 text-xs text-zinc-400 hover:text-rose-400">✕</button>` : ''}
               </div>
-              ${canEdit() ? `<button type="button" data-del-id="${esc(item.id)}" class="shrink-0 rounded-lg p-1 text-xs text-zinc-400 hover:text-rose-400">✕</button>` : ''}
+
+              ${holders.length ? `
+                <div class="space-y-1.5 pt-1">
+                  ${holders.map((h, idx) => `
+                    <div class="flex items-center justify-between gap-2 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 px-3 py-2">
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="truncate text-xs font-bold text-zinc-800 dark:text-zinc-200">👤 ${esc(h.name)}</span>
+                        <span class="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-500">${h.qty} adet</span>
+                      </div>
+                      ${canEdit() ? `
+                        <div class="flex items-center gap-1 shrink-0">
+                          ${h.qty > 1 ? `
+                            <button type="button" data-return-inv="${esc(item.id)}" data-hidx="${idx}" data-retqty="1" class="rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2 py-1 text-[10px] font-bold transition">
+                              −1 İade
+                            </button>
+                          ` : ''}
+                          <button type="button" data-return-inv="${esc(item.id)}" data-hidx="${idx}" data-retqty="${h.qty}" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 text-[10px] font-bold transition">
+                            ${h.qty > 1 ? 'Tümü' : 'İade Al'}
+                          </button>
+                        </div>
+                      ` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
             </div>
 
             ${canEdit() ? `
-              <div class="flex items-center gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                ${hasHolder ? `
-                  <button type="button" data-return-inv="${esc(item.id)}" class="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2 text-xs font-bold text-white transition">
-                    Zimmeti Kaldır (İade Et)
-                  </button>
-                  <button type="button" data-open-assign="${esc(item.id)}" class="rounded-xl bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 px-3 py-2 text-xs font-bold transition">
-                    Değiştir
+              <div class="pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                ${availableQty > 0 ? `
+                  <button type="button" data-open-assign="${esc(item.id)}" class="w-full rounded-xl bg-rose-600 hover:bg-rose-500 py-2 text-xs font-bold text-white transition">
+                    👤 Kişiye Zimmetle ${totalQty > 1 ? `(${availableQty} mevcut)` : ''}
                   </button>
                 ` : `
-                  <button type="button" data-open-assign="${esc(item.id)}" class="w-full rounded-xl bg-rose-600 hover:bg-rose-500 py-2 text-xs font-bold text-white transition">
-                    👤 Kişiye Zimmetle
-                  </button>
+                  <div class="w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80 py-2 text-center text-xs font-bold text-zinc-500">
+                    Stokta Kalan Yok (İade Bekleniyor)
+                  </div>
                 `}
               </div>
             ` : ''}
@@ -1742,10 +1812,12 @@
         const name = (u.name || '').trim();
         if (!name) continue;
         const key = name.toLocaleLowerCase('tr');
+        const uAuth = u.authLevel || 'viewer';
         if (!map.has(key)) {
           map.set(key, {
             name,
             role: u.role || 'Ekip',
+            authLevel: uAuth,
             lastSeen: u.lastSeen || 0,
             ids: [u.id],
             isMe: u.id === myDevId
@@ -1754,6 +1826,7 @@
           const entry = map.get(key);
           entry.ids.push(u.id);
           if ((u.lastSeen || 0) > entry.lastSeen) entry.lastSeen = u.lastSeen || 0;
+          if ((AUTH_RANK[uAuth] || 0) > (AUTH_RANK[entry.authLevel] || 0)) entry.authLevel = uAuth;
           if (u.id === myDevId) entry.isMe = true;
         }
       }
@@ -1763,13 +1836,21 @@
           map.set(key, {
             name: state.userName.trim(),
             role: state.userRole || 'Ekip',
+            authLevel: state.authLevel || 'viewer',
             lastSeen: Date.now(),
             ids: [],
             isMe: true
           });
+        } else {
+          const entry = map.get(key);
+          if (entry.isMe) entry.authLevel = state.authLevel || 'viewer';
         }
       }
-      return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+      return Array.from(map.values()).sort((a, b) => {
+        const rDiff = (AUTH_RANK[b.authLevel] || 0) - (AUTH_RANK[a.authLevel] || 0);
+        if (rDiff !== 0) return rDiff;
+        return a.name.localeCompare(b.name, 'tr');
+      });
     }
 
     function renderAdminUsers() {
@@ -1778,7 +1859,8 @@
       if (!listEl) return;
 
       const users = getUniqueUsers();
-      if (countEl) countEl.textContent = `${users.length} kişi`;
+      const authCount = users.filter(u => u.authLevel && u.authLevel !== 'viewer').length;
+      if (countEl) countEl.textContent = `${users.length} kişi · ${authCount} yetkili`;
 
       if (!users.length) {
         listEl.innerHTML = `<div class="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 p-4 text-center text-xs text-zinc-500">Henüz kayıtlı kullanıcı bulunmuyor.</div>`;
@@ -1787,14 +1869,16 @@
 
       listEl.innerHTML = users.map(u => {
         const color = ROLE_COLORS[u.role] || '#f43f5e';
+        const badge = getAuthBadgeMeta(u.authLevel || 'viewer');
         const canKick = canEdit() && u.ids.length > 0;
         return `
           <div class="flex items-center justify-between gap-2 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 px-3.5 py-2.5">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${color}"></span>
               <div class="min-w-0">
-                <div class="flex items-center gap-1.5">
+                <div class="flex flex-wrap items-center gap-1.5">
                   <span class="truncate text-sm font-bold text-zinc-900 dark:text-zinc-100">${esc(u.name)}</span>
+                  <span class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${badge.cls}">${badge.label}</span>
                   ${u.isMe ? `<span class="shrink-0 rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-400">Sen</span>` : ''}
                 </div>
                 <div class="flex items-center gap-1.5 text-[11px] text-zinc-500">
@@ -1869,18 +1953,65 @@
     function openAssignModal(invId) {
       const item = state.items.inventory.find(i => i.id === invId);
       if (!item) return;
+      const { totalQty, availableQty } = getInventoryStats(item);
+      if (availableQty <= 0) {
+        showToast('Bu ekipmandan stokta kalan yok.');
+        return;
+      }
+
       const idEl = document.getElementById('assign-inv-id');
       const titleEl = document.getElementById('assign-inv-title');
+      const availEl = document.getElementById('assign-avail-label');
+      const qtyEl = document.getElementById('assign-qty');
       const searchEl = document.getElementById('assign-search');
       const customEl = document.getElementById('assign-custom-name');
 
       if (idEl) idEl.value = item.id;
       if (titleEl) titleEl.textContent = item.name || 'Ekipman';
+      if (availEl) availEl.textContent = `Mevcut: ${availableQty} / ${totalQty} adet`;
+      if (qtyEl) {
+        qtyEl.max = String(availableQty);
+        qtyEl.value = '1';
+      }
       if (searchEl) searchEl.value = '';
       if (customEl) customEl.value = '';
 
       renderAssignUserList('');
       document.getElementById('modal-assign-inv')?.classList.remove('hidden');
+    }
+
+    async function assignInventoryToUser(invId, personName) {
+      const item = state.items.inventory.find(i => i.id === invId);
+      const cleanName = (personName || '').trim();
+      if (!item || !cleanName) return;
+
+      const { totalQty, holders, availableQty } = getInventoryStats(item);
+      const qtyInput = document.getElementById('assign-qty');
+      const reqQty = Math.max(1, Math.min(availableQty, Math.floor(Number(qtyInput?.value || 1)) || 1));
+      if (availableQty <= 0) {
+        showToast('Bu ekipmandan stokta kalan yok!');
+        return;
+      }
+
+      const nextHolders = holders.map(h => ({ ...h }));
+      const existing = nextHolders.find(h => h.name.toLocaleLowerCase('tr') === cleanName.toLocaleLowerCase('tr'));
+      if (existing) {
+        existing.qty += reqQty;
+        existing.at = Date.now();
+      } else {
+        nextHolders.push({ id: uid('h'), name: cleanName, qty: reqQty, at: Date.now() });
+      }
+
+      const { id: _ignore, ...rest } = item;
+      await saveRecord('inventory', invId, {
+        ...rest,
+        qty: totalQty,
+        holder: '',
+        holders: nextHolders
+      });
+      document.getElementById('modal-assign-inv')?.classList.add('hidden');
+      const remain = Math.max(0, availableQty - reqQty);
+      showToast(`${item.name} (${reqQty} adet) → ${cleanName} zimmetlendi. Kalan: ${remain}/${totalQty}`);
     }
 
     function renderScouting() {
@@ -2027,7 +2158,7 @@
       });
 
       // Yetki Kilidi Aç (Görevli / Kurucu)
-      onEl('btn-admin-unlock', 'click', () => {
+      onEl('btn-admin-unlock', 'click', async () => {
         const val = (document.getElementById('admin-pass-input')?.value || '').trim();
         if (PASS_FOUNDER.includes(val)) {
           state.authLevel = 'founder';
@@ -2043,13 +2174,15 @@
         }
         const aPass = document.getElementById('admin-pass-input');
         if (aPass) aPass.value = '';
+        await syncMyUserDirectory();
         renderAll();
       });
 
       // Yetki Kilidi Kapat
-      onEl('btn-admin-lock', 'click', () => {
+      onEl('btn-admin-lock', 'click', async () => {
         state.authLevel = 'viewer';
         safeSet('pit_auth_level', 'viewer');
+        await syncMyUserDirectory();
         renderAll();
         showToast('Salt okunur izleyici moduna geçildi.');
       });
@@ -2137,11 +2270,27 @@
               name: item.name,
               cat: item.cat,
               qty: item.qty,
-              holder: ''
+              holder: '',
+              holders: []
             });
           }
           showToast('Varsayılan ekipmanlar yüklendi.');
         });
+      });
+
+      // Zimmet Adet +/- Butonları
+      onEl('btn-assign-qty-minus', 'click', () => {
+        const q = document.getElementById('assign-qty');
+        if (!q) return;
+        const val = Math.max(1, (Number(q.value) || 1) - 1);
+        q.value = String(val);
+      });
+      onEl('btn-assign-qty-plus', 'click', () => {
+        const q = document.getElementById('assign-qty');
+        if (!q) return;
+        const max = Math.max(1, Number(q.max) || 1);
+        const val = Math.min(max, (Number(q.value) || 1) + 1);
+        q.value = String(val);
       });
 
       // Form Submit İşleyicileri
@@ -2246,9 +2395,9 @@
         e.preventDefault();
         const name = (document.getElementById('inv-name')?.value || '').trim();
         const cat = document.getElementById('inv-cat')?.value || 'Tümü';
-        const qty = Number(document.getElementById('inv-qty')?.value || 1);
+        const qty = Math.max(1, Math.floor(Number(document.getElementById('inv-qty')?.value || 1)) || 1);
         if (!name) return;
-        await saveRecord('inventory', uid('inv'), { name, cat, qty, holder: '' });
+        await saveRecord('inventory', uid('inv'), { name, cat, qty, holder: '', holders: [] });
         document.getElementById('modal-inv')?.classList.add('hidden');
         showToast('Ekipman eklendi.');
       });
@@ -2262,12 +2411,8 @@
         e.preventDefault();
         const invId = document.getElementById('assign-inv-id')?.value;
         const customName = (document.getElementById('assign-custom-name')?.value || '').trim();
-        const item = state.items.inventory.find(i => i.id === invId);
-        if (!item || !customName) return;
-        const { id: _ignore, ...rest } = item;
-        await saveRecord('inventory', invId, { ...rest, holder: customName });
-        document.getElementById('modal-assign-inv')?.classList.add('hidden');
-        showToast(`${item.name} → ${customName} üzerine zimmetlendi.`);
+        if (!invId || !customName) return;
+        await assignInventoryToUser(invId, customName);
       });
 
       onEl('form-scout', 'submit', async (e) => {
@@ -2505,12 +2650,8 @@
         if (pickUser && canEdit()) {
           const invId = document.getElementById('assign-inv-id')?.value;
           const userName = pickUser.dataset.pickUser;
-          const item = state.items.inventory.find(i => i.id === invId);
-          if (item && userName) {
-            const { id: _ignore, ...rest } = item;
-            await saveRecord('inventory', invId, { ...rest, holder: userName });
-            document.getElementById('modal-assign-inv')?.classList.add('hidden');
-            showToast(`${item.name} → ${userName} üzerine zimmetlendi.`);
+          if (invId && userName) {
+            await assignInventoryToUser(invId, userName);
           }
           return;
         }
@@ -2535,14 +2676,31 @@
           return;
         }
 
-        // Envanter: Zimmeti Kaldır (İade Et)
+        // Envanter: Adet Bazlı İade Al
         const returnInv = target.closest('[data-return-inv]');
         if (returnInv && canEdit()) {
           const item = state.items.inventory.find(i => i.id === returnInv.dataset.returnInv);
+          const hIdx = Number(returnInv.dataset.hidx);
+          const retQty = Math.max(1, Number(returnInv.dataset.retqty || 1));
           if (item) {
+            const { totalQty, holders } = getInventoryStats(item);
+            const targetHolder = holders[hIdx];
+            if (!targetHolder) return;
+            const nextHolders = holders.map(h => ({ ...h }));
+            const actualRet = Math.min(targetHolder.qty, retQty);
+            if (targetHolder.qty - actualRet <= 0) {
+              nextHolders.splice(hIdx, 1);
+            } else {
+              nextHolders[hIdx].qty -= actualRet;
+            }
             const { id: _ignore, ...rest } = item;
-            await saveRecord('inventory', item.id, { ...rest, holder: '' });
-            showToast(`${item.name} iade alındı.`);
+            await saveRecord('inventory', item.id, {
+              ...rest,
+              qty: totalQty,
+              holder: '',
+              holders: nextHolders
+            });
+            showToast(`${targetHolder.name} → ${actualRet} adet ${item.name} iade alındı.`);
           }
           return;
         }
